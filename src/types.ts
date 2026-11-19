@@ -23,6 +23,10 @@
 //   cel_socket          {}                              → Promise<CelSocket | null> (loopback WebSocket coordinates for
 //                                                          layered payloads; null when the listener failed to bind and
 //                                                          callers should stay on `cels://`. See celsock.rs.)
+//   video_poster_ffmpeg { path: string, seconds: number } → Promise<ArrayBuffer> (PNG via the user's ffmpeg; rejects if absent)
+//   save_bytes          <raw: [u32 path_len][path][bytes]>   // write a webview-produced file to a save-dialog path
+//   copy_rgba_to_clipboard <raw: [u32 w][u32 h][rgba]>       // a video frame onto the OS clipboard
+//   copy_files          { paths: string[], dest: string } → Promise<[copied: string[], skipped: string[]]> (never overwrites)
 //   mcp_start           { port: number, token: string } → Promise<number> (bound port; rejects when the port is taken)
 //   mcp_stop            {}
 //   mcp_status          {}                              → Promise<{ running: boolean, port: number | null }>
@@ -93,6 +97,13 @@ export interface DimensionBatch {
   entries: [id: number, w: number, h: number][];
 }
 
+/** Batched [file id, seconds, width, height] from the video header probe
+ *  (videometa.rs) — 0 = unknown for every field but the id. */
+export interface VideoMetaBatch {
+  gen: number;
+  entries: [id: number, seconds: number, w: number, h: number][];
+}
+
 /** `peaks` is interleaved [min0, max0, min1, max1, ...], 2 * bins floats in [-1, 1]. */
 export interface WaveformReady {
   path: string;
@@ -130,6 +141,7 @@ export const EVT = {
   SCAN_DONE: "scan:done",
   META_AUDIO: "meta:audio",
   META_DIMENSIONS: "meta:dimensions",
+  META_VIDEO: "meta:video",
   WAVEFORM_READY: "waveform:ready",
   SPECTROGRAM_READY: "spectrogram:ready",
   PLAYBACK_POSITION: "playback:position",
@@ -235,7 +247,9 @@ export const EXTENSIONS: Record<AssetKind, readonly string[]> = {
   video: VIDEO_EXTENSIONS,
 };
 
-export type SortField = "name" | "size" | "modified" | "ext" | "duration";
+/** `res` = pixel area (video only) — has no list column of its own; the Format
+ *  column already shows the dimensions it sorts by. */
+export type SortField = "name" | "size" | "modified" | "ext" | "duration" | "res";
 export type SortDir = "asc" | "desc";
 export type ViewMode = "list" | "grid";
 
@@ -254,7 +268,7 @@ export const SORT_FIELDS_BY_KIND: Record<AssetKind, readonly SortField[]> = {
   document: ["name", "ext", "size", "modified"],
   // Video durations come from the poster-frame grab (the <video> element's
   // loadedmetadata), landing in the same `durations` map audio uses.
-  video: ["name", "ext", "size", "modified", "duration"],
+  video: ["name", "ext", "size", "modified", "duration", "res"],
 };
 
 // ---- filter facets ----
@@ -376,7 +390,7 @@ export const FILTER_FACETS_BY_KIND = {
   texture: ["favorite", "collections", "channels", "material", "colors", "res", "square", "pot", "modified", "excludeTerms"],
   model: ["favorite", "collections", "size", "modified", "excludeTerms"],
   document: ["favorite", "collections", "size", "modified", "excludeTerms"],
-  video: ["favorite", "collections", "duration", "size", "modified", "excludeTerms"],
+  video: ["favorite", "collections", "duration", "res", "size", "modified", "excludeTerms"],
 } as const satisfies Record<AssetKind, readonly (keyof TabFilterSettings)[]>;
 
 /** Per-tab persisted view state. */
@@ -436,6 +450,12 @@ export interface McpSettings {
   port: number;
   /** 32 hex chars from crypto.getRandomValues; regenerable from the UI. */
   token: string;
+  /** On = only the read-only tools are offered and callable; the agent can
+   *  look but not drive the UI or change anything. Absent pre-feature → off. */
+  readOnly: boolean;
+  /** Allow the `copy_to_folder` tool (copies library files to a folder the
+   *  agent names). The one tool that writes outside the app — off by default. */
+  allowCopy: boolean;
 }
 
 export interface Settings {

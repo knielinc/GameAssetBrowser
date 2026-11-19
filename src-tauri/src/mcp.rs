@@ -67,6 +67,9 @@ pub const EVT_REQUEST: &str = "mcp:request";
 struct Running {
     port: u16,
     stop: Arc<AtomicBool>,
+    /// The accept loop, joined on stop so the socket is provably closed
+    /// before anyone tries to bind the same port again.
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 
 /// Managed state: the live listener (if any) and the table of requests waiting
@@ -104,7 +107,7 @@ pub fn mcp_start(app: AppHandle, port: u16, token: String) -> Result<u16, String
     let bound = listener.local_addr().map_err(|e| e.to_string())?.port();
     let stop = Arc::new(AtomicBool::new(false));
     let token = Arc::new(token);
-    {
+    let thread = {
         let app = app.clone();
         let stop = Arc::clone(&stop);
         std::thread::Builder::new()
@@ -127,9 +130,13 @@ pub fn mcp_start(app: AppHandle, port: u16, token: String) -> Result<u16, String
                     });
                 }
             })
-            .map_err(|e| e.to_string())?;
-    }
-    *app.state::<McpState>().running.lock() = Some(Running { port: bound, stop });
+            .map_err(|e| e.to_string())?
+    };
+    *app.state::<McpState>().running.lock() = Some(Running {
+        port: bound,
+        stop,
+        thread: Some(thread),
+    });
     eprintln!("[mcp] listening on 127.0.0.1:{bound}");
     Ok(bound)
 }
@@ -163,7 +170,7 @@ pub fn mcp_respond(app: AppHandle, id: u64, response: Value) {
 
 fn stop_listener(app: &AppHandle) {
     let prev = app.state::<McpState>().running.lock().take();
-    if let Some(r) = prev {
+    if let Some(mut r) = prev {
         r.stop.store(true, Ordering::SeqCst);
         // Wake the blocking accept so the loop sees the flag and drops the
         // listener. A failed connect means it is already gone.
@@ -171,6 +178,12 @@ fn stop_listener(app: &AppHandle) {
             &(Ipv4Addr::LOCALHOST, r.port).into(),
             Duration::from_millis(200),
         );
+        // Wait for the loop to actually exit. Without this a restart on the
+        // SAME port (token regenerated, page reloaded, toggle flicked) raced
+        // the old thread still holding the socket and failed "port in use".
+        if let Some(t) = r.thread.take() {
+            let _ = t.join();
+        }
         eprintln!("[mcp] stopped");
     }
 }

@@ -57,7 +57,12 @@ export default function VideoInspector({
         <div className="flex min-h-0 flex-1 flex-col">
           {/* 16:9 well — most clips are; a portrait capture letterboxes inside
               it rather than stretching the drawer. */}
-          <div className="relative aspect-video w-full shrink-0 overflow-hidden bg-stage">
+          {/* aspect + 32px: the player adds its own control strip under the
+              picture, and the picture itself should stay 16:9. */}
+          <div
+            className="relative w-full shrink-0 overflow-hidden bg-stage"
+            style={{ height: Math.round((width * 9) / 16) + 32 }}
+          >
             <ExpandButton onClick={onExpand} />
             <VideoPreview key={path} path={path} modified={modified ?? 0} onMeta={onMeta} />
           </div>

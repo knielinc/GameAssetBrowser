@@ -39,8 +39,22 @@ function useDebounced<T>(value: T, delayMs: number): T {
 function makeComparator(
   field: SortField,
   durations: Map<number, number>,
+  dims: Map<number, readonly [number, number]>,
 ): (a: LibFile, b: LibFile) => number {
   switch (field) {
+    case "res": {
+      // Pixel area; unknown sorts as Infinity (after known ones, asc), the
+      // same rule as duration.
+      const area = (f: LibFile): number => {
+        const d = dims.get(f.id);
+        return d === undefined ? Infinity : d[0] * d[1];
+      };
+      return (a, b) => {
+        const x = area(a);
+        const y = area(b);
+        return x < y ? -1 : x > y ? 1 : 0;
+      };
+    }
     case "name":
       return (a, b) => (a.nameLower < b.nameLower ? -1 : a.nameLower > b.nameLower ? 1 : 0);
     case "size":
@@ -209,7 +223,9 @@ export function useVisibleFiles(kind: AssetKind): LibFile[] {
   const hasDurations = kind === "audio" || kind === "video";
   const durationsVersion = useLibraryStore((s) => (hasDurations ? s.durationsVersion : 0));
   const dims = useLibraryStore((s) => s.dims);
-  const dimsVersion = useLibraryStore((s) => (kind === "texture" ? s.dimsVersion : 0));
+  // Video pixel sizes share the map (header probe + poster grab).
+  const hasDims = kind === "texture" || kind === "video";
+  const dimsVersion = useLibraryStore((s) => (hasDims ? s.dimsVersion : 0));
   const audioMeta = useLibraryStore((s) => s.audioMeta);
   const audioMetaVersion = useLibraryStore((s) => (kind === "audio" ? s.audioMetaVersion : 0));
   const thumbs = useLibraryStore((s) => s.thumbs);
@@ -269,7 +285,7 @@ export function useVisibleFiles(kind: AssetKind): LibFile[] {
     const hasDur = hasDurations && rangeActive(flt.duration);
     const hasChan = kind === "texture" && flt.channels.size > 0;
     const hasMat = kind === "texture" && flt.material && membership !== null;
-    const hasRes = kind === "texture" && rangeActive(flt.res);
+    const hasRes = hasDims && rangeActive(flt.res);
     const needShape = kind === "texture" && (flt.square || flt.pot);
     const hasColor = kind === "texture" && flt.colors.size > 0;
     const hasAChan = kind === "audio" && flt.audioChannels.size > 0;
@@ -358,12 +374,12 @@ export function useVisibleFiles(kind: AssetKind): LibFile[] {
       const rank = recentRank;
       files.sort((a, b) => (rank.get(b.path) ?? 0) - (rank.get(a.path) ?? 0));
     } else if (files.length > 1) {
-      const cmp = makeComparator(sortField, durations);
+      const cmp = makeComparator(sortField, durations, dims);
       const dir = sortDir === "asc" ? 1 : -1;
       files.sort((a, b) => dir * cmp(a, b));
     }
     return files;
-  }, [kind, hasDurations, allFiles, folderScopes, hiddenFolders, nestedFolders, collectionScopes, favorites, collections, recents, debouncedQuery, extFilter, sortField, sortDir, filters, durations, durationsVersion, dims, dimsVersion, audioMeta, audioMetaVersion, thumbs, thumbsVersion, membership]);
+  }, [kind, hasDurations, hasDims, allFiles, folderScopes, hiddenFolders, nestedFolders, collectionScopes, favorites, collections, recents, debouncedQuery, extFilter, sortField, sortDir, filters, durations, durationsVersion, dims, dimsVersion, audioMeta, audioMetaVersion, thumbs, thumbsVersion, membership]);
 }
 
 /**

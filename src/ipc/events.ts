@@ -12,6 +12,7 @@ import {
   type SpectrogramReady,
   type StatePayload,
   type ThumbBatch,
+  type VideoMetaBatch,
   type WaveformReady,
 } from "../types";
 import { useLibraryStore, type LibraryState } from "../stores/libraryStore";
@@ -118,6 +119,12 @@ export function initIpcEvents(): void {
   void listen<DimensionBatch>(EVT.META_DIMENSIONS, (event) => {
     if (event.payload.gen !== useLibraryStore.getState().scanGen) return;
     useLibraryStore.getState().mergeDims(event.payload.entries);
+  });
+
+  // Video header probe — same drop-only gen guard as the two above.
+  void listen<VideoMetaBatch>(EVT.META_VIDEO, (event) => {
+    if (event.payload.gen !== useLibraryStore.getState().scanGen) return;
+    useLibraryStore.getState().mergeVideoMeta(event.payload.entries);
   });
 
   // No generation on this payload: the thumb queue is frontend-driven and

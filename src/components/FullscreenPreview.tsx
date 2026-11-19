@@ -158,9 +158,10 @@ export default function FullscreenPreview({
         usePlayerStore.getState().togglePlay();
         return;
       }
-      // Video: Space is the <video> element's own play/pause when it has
-      // focus; closing the overlay on it would stop the clip the user just
-      // asked to toggle. Esc still closes.
+      // Video: Space is play/pause, owned by VideoPreview's own capture-phase
+      // handler (`hotkeys`), which stops the event before it gets here. This
+      // guard only keeps Space from closing the overlay should that handler
+      // ever decline it. Esc still closes.
       if (e.code === "Space" && isVideo) return;
       if (e.code === "Escape" || e.code === "Space") {
         e.preventDefault();
@@ -209,7 +210,11 @@ export default function FullscreenPreview({
           )}
           {file.kind === "document" && docSupportsZoom(file.ext) && <DocViewControls />}
           <span className="text-[10px] text-dim">
-            {isAudio || isVideo ? "Esc to close" : "Space or Esc to close"}
+            {isVideo
+              ? "Space play/pause · , . frame step · Esc to close"
+              : isAudio
+                ? "Esc to close"
+                : "Space or Esc to close"}
           </span>
           <button type="button" className="icon-btn" title="Close" onClick={onClose}>
             <X size={14} />
@@ -237,7 +242,14 @@ export default function FullscreenPreview({
             <ModelViewport path={file.path} />
           ) : isVideo ? (
             <div className="h-full w-full overflow-hidden rounded-xl bg-stage shadow-e1">
-              <VideoPreview key={file.path} path={file.path} modified={file.modified} autoPlay loop={false} />
+              <VideoPreview
+                key={file.path}
+                path={file.path}
+                modified={file.modified}
+                autoPlay
+                loop={false}
+                hotkeys
+              />
             </div>
           ) : isAudio ? (
             <div className="flex h-full w-full flex-col items-center overflow-hidden rounded-xl bg-panel shadow-e1">

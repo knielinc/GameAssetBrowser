@@ -79,6 +79,7 @@ pub mod events {
     pub const SCAN_DONE: &str = "scan:done";
     pub const META_AUDIO: &str = "meta:audio";
     pub const META_DIMENSIONS: &str = "meta:dimensions";
+    pub const META_VIDEO: &str = "meta:video";
     pub const WAVEFORM_READY: &str = "waveform:ready";
     pub const SPECTROGRAM_READY: &str = "spectrogram:ready";
     pub const PLAYBACK_POSITION: &str = "playback:position";
@@ -183,6 +184,16 @@ pub struct AudioMetaBatch {
 pub struct DimensionBatch {
     pub gen: u32,
     pub entries: Vec<(u32, u32, u32)>,
+}
+
+/// Batched `(file id, seconds, width, height)` from the video header probe
+/// (videometa.rs) — 0 = unknown for every field but the id. Generation-stamped
+/// for the same reason as the two batches above.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoMetaBatch {
+    pub gen: u32,
+    pub entries: Vec<(u32, f32, u32, u32)>,
 }
 
 /// `peaks` is interleaved `[min0, max0, min1, max1, ...]`, `2 * bins` floats in `[-1, 1]`.

@@ -2,7 +2,53 @@ import { useEffect, useState, type ReactElement } from "react";
 import clsx from "clsx";
 import { Check, Copy, RefreshCw, X } from "lucide-react";
 import { useMcpStore } from "../stores/mcpStore";
-import { mcpToolNames } from "../mcp/server";
+import { mcpTools, toolAllowed } from "../mcp/server";
+
+/** One labelled on/off row. */
+function SwitchRow({
+  on,
+  onChange,
+  label,
+  hint,
+}: {
+  on: boolean;
+  onChange: (v: boolean) => void;
+  label: string;
+  hint: string;
+}): ReactElement {
+  return (
+    <div className="flex items-center gap-3 rounded-lg bg-bg px-3 py-2">
+      <button
+        type="button"
+        role="switch"
+        aria-checked={on}
+        aria-label={label}
+        className={clsx(
+          "relative h-5 w-9 shrink-0 rounded-full transition-colors duration-[120ms]",
+          on ? "bg-accent" : "bg-hover-strong",
+        )}
+        onClick={() => onChange(!on)}
+      >
+        <span
+          className={clsx(
+            "absolute top-0.5 h-4 w-4 rounded-full bg-white shadow-e1 transition-[left] duration-[120ms]",
+            on ? "left-[18px]" : "left-0.5",
+          )}
+        />
+      </button>
+      <div className="min-w-0 flex-1">
+        <div className="text-[12px] text-text">{label}</div>
+        <div className="text-[11px] leading-snug text-dim">{hint}</div>
+      </div>
+    </div>
+  );
+}
+
+const clock = (ts: number): string => {
+  const d = new Date(ts);
+  const p = (n: number): string => String(n).padStart(2, "0");
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+};
 
 /** Copy-to-clipboard button with a 1.2 s "copied" tick. */
 function CopyButton({ text, title }: { text: string; title: string }): ReactElement {
@@ -68,6 +114,12 @@ export default function McpModal({ onClose }: { onClose: () => void }): ReactEle
   const setEnabled = useMcpStore((s) => s.setEnabled);
   const setPort = useMcpStore((s) => s.setPort);
   const regenerateToken = useMcpStore((s) => s.regenerateToken);
+  const readOnly = useMcpStore((s) => s.readOnly);
+  const allowCopy = useMcpStore((s) => s.allowCopy);
+  const setReadOnly = useMcpStore((s) => s.setReadOnly);
+  const setAllowCopy = useMcpStore((s) => s.setAllowCopy);
+  const log = useMcpStore((s) => s.log);
+  const clearLog = useMcpStore((s) => s.clearLog);
 
   // Port edits commit on blur/Enter, not per keystroke — each commit restarts
   // the listener, and a half-typed "27" would briefly bind port 27 (or fail).
@@ -110,7 +162,21 @@ export default function McpModal({ onClose }: { onClose: () => void }): ReactEle
     2,
   );
   const masked = `${token.slice(0, 4)}${"•".repeat(Math.max(0, token.length - 8))}${token.slice(-4)}`;
-  const tools = mcpToolNames();
+  // Clients that only speak stdio (Claude Desktop) reach an HTTP server through
+  // the `mcp-remote` shim; --allow-http because loopback is plain http.
+  const stdioCfg = JSON.stringify(
+    {
+      mcpServers: {
+        "game-asset-browser": {
+          command: "npx",
+          args: ["-y", "mcp-remote", url, "--allow-http", "--header", `Authorization: Bearer ${token}`],
+        },
+      },
+    },
+    null,
+    2,
+  );
+  const tools = mcpTools();
 
   return (
     <div
@@ -216,25 +282,83 @@ export default function McpModal({ onClose }: { onClose: () => void }): ReactEle
             stored in settings.json — treat an exported settings file accordingly.
           </p>
 
+          <SectionLabel>Permissions</SectionLabel>
+          <div className="flex flex-col gap-1.5">
+            <SwitchRow
+              on={readOnly}
+              onChange={setReadOnly}
+              label="Read-only"
+              hint="The agent can list, search and look at files, but cannot drive the window or change anything."
+            />
+            <SwitchRow
+              on={allowCopy && !readOnly}
+              onChange={setAllowCopy}
+              label="Allow copying files out"
+              hint="Enables copy_to_folder, so an agent can import picked assets into a project folder. Never overwrites existing files."
+            />
+          </div>
+
           <SectionLabel>Connect Claude Code</SectionLabel>
           <Snippet text={claudeCmd} title="Copy command" />
 
-          <SectionLabel>Other clients (.mcp.json / Cursor / Windsurf)</SectionLabel>
+          <SectionLabel>Other HTTP clients (.mcp.json / Cursor / Windsurf)</SectionLabel>
           <Snippet text={jsonCfg} title="Copy JSON" />
 
-          <SectionLabel>Tools exposed</SectionLabel>
+          <SectionLabel>stdio-only clients (Claude Desktop) via mcp-remote</SectionLabel>
+          <Snippet text={stdioCfg} title="Copy JSON" />
+
+          <SectionLabel>Tools</SectionLabel>
           <div className="flex flex-wrap gap-1">
-            {tools.map((t) => (
-              <span key={t} className="rounded-full bg-bg px-2 py-0.5 font-mono text-[10px] text-dim">
-                {t}
-              </span>
-            ))}
+            {tools.map((t) => {
+              const on = toolAllowed(t, readOnly, allowCopy);
+              return (
+                <span
+                  key={t.name}
+                  title={on ? (t.readOnly ? "Reads only" : "Drives the app") : "Turned off by the permissions above"}
+                  className={clsx(
+                    "rounded-full bg-bg px-2 py-0.5 font-mono text-[10px]",
+                    on ? "text-dim" : "text-faint line-through opacity-60",
+                  )}
+                >
+                  {t.name}
+                </span>
+              );
+            })}
           </div>
           <p className="mt-2 text-[10.5px] leading-snug text-faint">
-            No tool reads or writes file contents; the agent sees names, paths and metadata and
-            drives the UI. Add/remove library folder and rescan are the only tools that change
-            anything persistent.
+            The agent sees names, paths, metadata and thumbnails, and drives the UI. Removing a
+            library folder always asks you first.
           </p>
+
+          <div className="mb-1.5 mt-4 flex items-center">
+            <span className="text-[10px] font-medium uppercase tracking-wide text-faint">
+              Activity this session
+            </span>
+            {log.length > 0 && (
+              <button
+                type="button"
+                className="ml-auto text-[10.5px] text-dim transition-colors duration-[120ms] hover:text-text"
+                onClick={clearLog}
+              >
+                Clear
+              </button>
+            )}
+          </div>
+          {log.length === 0 ? (
+            <p className="text-[11px] text-dim">No tool calls yet.</p>
+          ) : (
+            <div className="facet-scroll max-h-40 overflow-y-auto rounded-lg bg-bg p-1.5">
+              {log.map((e, i) => (
+                <div key={`${e.ts}-${i}`} className="flex items-baseline gap-2 px-1 py-0.5 font-mono text-[10px]">
+                  <span className="shrink-0 tabular-nums text-faint">{clock(e.ts)}</span>
+                  <span className={clsx("shrink-0", e.ok ? "text-text" : "text-danger")}>{e.tool}</span>
+                  <span className="min-w-0 flex-1 truncate text-dim" title={e.ok ? e.args : `${e.args}\n${e.error ?? ""}`}>
+                    {e.ok ? e.args : (e.error ?? e.args)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>

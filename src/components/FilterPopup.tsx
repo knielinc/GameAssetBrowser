@@ -68,7 +68,7 @@ export const FACET_ORDER: Record<AssetKind, readonly FacetId[]> = {
   texture: ["format", "favorite", "collections", "material", "color", "res", "shape", "modified", "exclude"],
   model: ["format", "favorite", "collections", "size", "modified", "exclude"],
   document: ["format", "favorite", "collections", "size", "modified", "exclude"],
-  video: ["format", "favorite", "collections", "duration", "size", "modified", "exclude"],
+  video: ["format", "favorite", "collections", "duration", "res", "size", "modified", "exclude"],
 };
 
 const FACET_LABEL: Record<FacetId, string> = {

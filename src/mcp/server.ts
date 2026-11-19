@@ -1,19 +1,36 @@
 import { listen } from "@tauri-apps/api/event";
-import { mcpRespond, showInExplorer } from "../ipc/commands";
+import { confirm } from "@tauri-apps/plugin-dialog";
+import { copyFiles, mcpRespond, requestThumbs, showInExplorer } from "../ipc/commands";
+import { schemeBase } from "../platform";
+import { groupTextures } from "../material/classify";
+import { useMcpStore } from "../stores/mcpStore";
 import {
   addFoldersFromPaths,
   basename,
+  defaultFilters,
   rescanRoots,
   removeRoot,
+  thumbInfos,
   useLibraryStore,
   type LibFile,
+  type TabFilters,
 } from "../stores/libraryStore";
 import { useFavoritesStore } from "../stores/favoritesStore";
 import { audioVisibleRef, loadAndSelect, pausePlayback, usePlayerStore } from "../stores/playerStore";
 import { shuffleSourceRef } from "../stores/shuffle";
 import { switchTab } from "../stores/tabs";
 import { scrollToIndexRef } from "../hooks/useKeyboardShortcuts";
-import { ASSET_KINDS, REAL_ASSET_KINDS, SORT_FIELDS_BY_KIND, type AssetKind, type SortField } from "../types";
+import {
+  ASSET_KINDS,
+  EXTENSIONS,
+  FILTER_FACETS_BY_KIND,
+  REAL_ASSET_KINDS,
+  SORT_FIELDS_BY_KIND,
+  thumbUrl,
+  type AssetKind,
+  type RangeFilter,
+  type SortField,
+} from "../types";
 import { previewBridge } from "./bridge";
 
 /**
@@ -122,6 +139,118 @@ function describe(f: LibFile): Record<string, unknown> {
   return out;
 }
 
+/** A handler may return this instead of plain data to control the MCP content
+ *  blocks itself — the one way a tool hands back pixels. */
+interface RawContent {
+  __content: { type: "text"; text: string }[] | ({ type: "image"; data: string; mimeType: string } | { type: "text"; text: string })[];
+}
+const isRaw = (v: unknown): v is RawContent =>
+  typeof v === "object" && v !== null && Array.isArray((v as RawContent).__content);
+
+/** Poll `cond` until true or `ms` elapsed. */
+async function waitFor(cond: () => boolean, ms: number, step = 120): Promise<boolean> {
+  const end = performance.now() + ms;
+  while (!cond()) {
+    if (performance.now() >= end) return false;
+    await new Promise((r) => window.setTimeout(r, step));
+  }
+  return true;
+}
+
+/** `{min,max}` argument → RangeFilter; anything else is an error, not a guess. */
+function rangeArg(v: unknown, name: string): RangeFilter {
+  if (v === null) return { min: null, max: null };
+  if (typeof v !== "object" || Array.isArray(v)) throw new Error(`"${name}" must be {min, max} or null`);
+  const o = v as { min?: unknown; max?: unknown };
+  const end = (x: unknown): number | null => {
+    if (x === undefined || x === null) return null;
+    if (typeof x !== "number" || !Number.isFinite(x) || x < 0) throw new Error(`"${name}" ends must be non-negative numbers`);
+    return x;
+  };
+  return { min: end(o.min), max: end(o.max) };
+}
+
+async function blobToBase64(blob: Blob): Promise<string> {
+  const url = await new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(new Error("could not read image"));
+    r.readAsDataURL(blob);
+  });
+  return url.slice(url.indexOf(",") + 1);
+}
+
+/** Longest edge of the `preview` size — enough for an agent to judge an asset,
+ *  small enough not to flood its context with a 4K PNG. */
+const PREVIEW_EDGE = 1024;
+
+/** A file's image as `{data (base64), mimeType}`: the grid thumbnail (~256 px)
+ *  or, for textures with `large`, a downscaled full decode. Produces the
+ *  thumbnail on demand through each kind's normal pipeline when it does not
+ *  exist yet. */
+async function imageOf(f: LibFile, large: boolean): Promise<{ data: string; mimeType: string }> {
+  const fromDataUrl = (u: string): { data: string; mimeType: string } => ({
+    mimeType: u.slice(5, u.indexOf(";")),
+    data: u.slice(u.indexOf(",") + 1),
+  });
+
+  if (f.kind === "texture" && large) {
+    const url = `${schemeBase("preview")}/${encodeURI(f.path.replace(/\\/g, "/").replace(/^\//, ""))}?v=${f.modified}`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`could not decode "${f.name}"`);
+    const bmp = await createImageBitmap(await res.blob());
+    try {
+      const scale = Math.min(1, PREVIEW_EDGE / Math.max(bmp.width, bmp.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(bmp.width * scale));
+      canvas.height = Math.max(1, Math.round(bmp.height * scale));
+      canvas.getContext("2d")?.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+      return fromDataUrl(canvas.toDataURL("image/png"));
+    } finally {
+      bmp.close();
+    }
+  }
+
+  if (f.kind === "video") {
+    const { renderVideoThumb, videoThumbKey } = await import("../components/video/videoThumb");
+    const t = await renderVideoThumb(videoThumbKey(f), f.path, f.modified);
+    if (t.url === null) throw new Error(`no frame could be decoded from "${f.name}"`);
+    return fromDataUrl(t.url);
+  }
+  if (f.kind === "document") {
+    const { renderDocThumb, docThumbKey } = await import("../components/document/docThumb");
+    const u = await renderDocThumb(docThumbKey(f), f.path, f.ext);
+    if (u === null) throw new Error(`"${f.name}" has no thumbnail`);
+    return fromDataUrl(u);
+  }
+
+  // texture / audio (Rust decode) and model (webview render) all land in the
+  // library store's `thumbs` map as a cache key served over thumb://.
+  const has = (): boolean => useLibraryStore.getState().thumbs.has(f.id);
+  if (!has()) {
+    if (f.kind === "model") {
+      const m = await import("../model/thumbQueue");
+      const hits = await m.lookupModelThumbs([f]);
+      if (hits.length > 0) useLibraryStore.getState().setModelThumbs(hits);
+      else {
+        const off = m.onModelThumb((id, key) => useLibraryStore.getState().setModelThumbs([[id, key]]));
+        m.requestModelThumbs([f]);
+        await waitFor(has, 20_000);
+        off();
+      }
+    } else {
+      // A pin (supersede=false): never drops the grid's own in-flight window.
+      await requestThumbs([[f.id, f.path]], false);
+      await waitFor(has, 15_000);
+    }
+  }
+  const t = useLibraryStore.getState().thumbs.get(f.id);
+  if (t === undefined) throw new Error(`thumbnail for "${f.name}" is not ready (still decoding, or the format has no preview)`);
+  const res = await fetch(thumbUrl(t.key));
+  if (!res.ok) throw new Error(`thumbnail for "${f.name}" was evicted; try again`);
+  return { mimeType: "image/png", data: await blobToBase64(await res.blob()) };
+}
+
 /** Wait for React to re-render the pane after a tab switch / query change,
  *  so the published visible order reflects the new state. The query is
  *  debounced 100 ms in useVisibleFiles; 180 ms covers it plus a frame. */
@@ -209,6 +338,14 @@ const TOOLS: Tool[] = [
         ext: { type: "string", description: "Lowercase extension without the dot, e.g. \"png\"." },
         folder: { type: "string", description: "Absolute folder; only files inside it (recursively)." },
         favorites: { type: "boolean", description: "Only starred files." },
+        minBytes: { type: "number", minimum: 0 },
+        maxBytes: { type: "number", minimum: 0 },
+        minSeconds: { type: "number", minimum: 0, description: "Audio/video length; files of unknown length are excluded when set." },
+        maxSeconds: { type: "number", minimum: 0 },
+        minEdge: { type: "number", minimum: 0, description: "Longest pixel edge (textures/video); unknown sizes excluded when set." },
+        maxEdge: { type: "number", minimum: 0 },
+        sort: { type: "string", enum: ["name", "size", "modified", "seconds", "pixels"], default: "name" },
+        dir: { type: "string", enum: ["asc", "desc"], default: "asc" },
         limit: { type: "integer", minimum: 1, maximum: 500, default: 100 },
         offset: { type: "integer", minimum: 0, default: 0 },
       },
@@ -216,6 +353,9 @@ const TOOLS: Tool[] = [
     },
     readOnly: true,
     handler: (a) => {
+      const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+      const [minB, maxB, minS, maxS, minE, maxE] = [a.minBytes, a.maxBytes, a.minSeconds, a.maxSeconds, a.minEdge, a.maxEdge].map(num);
+      const lib0 = useLibraryStore.getState();
       const kind = kindArg(a.kind, false);
       const q = optStr(a.query)?.toLowerCase();
       const ext = optStr(a.ext)?.toLowerCase().replace(/^\./, "");
@@ -232,7 +372,41 @@ const TOOLS: Tool[] = [
         if (q !== undefined && !f.nameLower.includes(q)) continue;
         if (folderN !== undefined && !normPath(f.path).startsWith(folderN)) continue;
         if (onlyFav && !fav.has(f.path)) continue;
+        if (minB !== undefined && f.size < minB) continue;
+        if (maxB !== undefined && f.size > maxB) continue;
+        if (minS !== undefined || maxS !== undefined) {
+          const d = lib0.durations.get(f.id);
+          if (d === undefined || (minS !== undefined && d < minS) || (maxS !== undefined && d > maxS)) continue;
+        }
+        if (minE !== undefined || maxE !== undefined) {
+          const dm = lib0.dims.get(f.id);
+          const e = dm === undefined ? undefined : Math.max(dm[0], dm[1]);
+          if (e === undefined || (minE !== undefined && e < minE) || (maxE !== undefined && e > maxE)) continue;
+        }
         matches.push(f);
+      }
+      const sort = optStr(a.sort) ?? "name";
+      const sign = a.dir === "desc" ? -1 : 1;
+      const keyOf = (f: LibFile): number | string => {
+        switch (sort) {
+          case "size": return f.size;
+          case "modified": return f.modified;
+          case "seconds": return lib0.durations.get(f.id) ?? Infinity;
+          case "pixels": {
+            const dm = lib0.dims.get(f.id);
+            return dm === undefined ? Infinity : dm[0] * dm[1];
+          }
+          default: return f.nameLower;
+        }
+      };
+      if (sort !== "name" || sign === -1) {
+        matches.sort((x, y) => {
+          const p = keyOf(x);
+          const q = keyOf(y);
+          return sign * (p < q ? -1 : p > q ? 1 : 0);
+        });
+      } else {
+        matches.sort((x, y) => (x.nameLower < y.nameLower ? -1 : x.nameLower > y.nameLower ? 1 : 0));
       }
       return {
         total: matches.length,
@@ -279,6 +453,188 @@ const TOOLS: Tool[] = [
     },
     readOnly: true,
     handler: (a) => describe(findFile(str(a.path, "path"))),
+  },
+  {
+    name: "get_thumbnail",
+    title: "See a file",
+    description:
+      "Return an image of a file so you can actually look at it: the grid thumbnail (~256 px) for a texture, 3D model render, audio cover/waveform, document first page or video poster frame. For textures, size \"preview\" returns the real image downscaled to 1024 px on its longest edge. Generated on demand if not cached yet.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string" },
+        size: { type: "string", enum: ["thumb", "preview"], default: "thumb" },
+      },
+      required: ["path"],
+      additionalProperties: false,
+    },
+    readOnly: true,
+    handler: async (a) => {
+      const f = findFile(str(a.path, "path"));
+      const img = await imageOf(f, a.size === "preview");
+      const out: RawContent = {
+        __content: [
+          { type: "image", data: img.data, mimeType: img.mimeType },
+          { type: "text", text: JSON.stringify(describe(f)) },
+        ],
+      };
+      return out;
+    },
+  },
+  {
+    name: "list_materials",
+    title: "PBR materials",
+    description:
+      "Texture files grouped into PBR materials the way the 2D tab groups them: each material lists which file fills which channel (baseColor, normal, roughness, metallic, ao, height, emissive, opacity, packed ORM, …). Optionally narrowed by folder and name substring. Use this instead of guessing channels from file names.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        folder: { type: "string", description: "Absolute folder; only textures inside it (recursively)." },
+        query: { type: "string", description: "Case-insensitive substring of the material name." },
+        limit: { type: "integer", minimum: 1, maximum: 200, default: 50 },
+        offset: { type: "integer", minimum: 0, default: 0 },
+      },
+      additionalProperties: false,
+    },
+    readOnly: true,
+    handler: (a) => {
+      const folder = optStr(a.folder);
+      const q = optStr(a.query)?.toLowerCase();
+      const limit = Math.min(200, Math.max(1, Math.round(optNum(a.limit, 50))));
+      const offset = Math.max(0, Math.round(optNum(a.offset, 0)));
+      const folderN = folder === undefined ? undefined : normPath(folder).replace(/\\+$/, "") + "\\";
+      const textures = useLibraryStore
+        .getState()
+        .allFiles.filter(
+          (f) => f.kind === "texture" && (folderN === undefined || normPath(f.path).startsWith(folderN)),
+        );
+      const mats = [];
+      for (const it of groupTextures(textures, thumbInfos())) {
+        if (it.kind !== "material") continue;
+        const m = it.material;
+        if (q !== undefined && !m.display.toLowerCase().includes(q)) continue;
+        mats.push({
+          name: m.display,
+          folder: m.dir,
+          confidence: Math.round(m.confidence * 100) / 100,
+          ...(m.convention !== undefined ? { normalConvention: m.convention } : {}),
+          channels: Object.fromEntries([...m.channels].map(([ch, mem]) => [ch, mem.file.path])),
+          ...(m.variants.length > 0
+            ? { variants: m.variants.map((v) => ({ channel: v.channel, path: v.file.path })) }
+            : {}),
+        });
+      }
+      return { total: mats.length, offset, materials: mats.slice(offset, offset + limit) };
+    },
+  },
+  {
+    name: "wait_for_scan",
+    title: "Wait for scan",
+    description:
+      "Block until the library scan in progress (after add_root, remove_root or rescan) has finished, up to 50 s. Returns the file counts.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    readOnly: true,
+    handler: async () => {
+      // A scan requested a moment ago may not have raised the flag yet.
+      await new Promise((r) => window.setTimeout(r, 150));
+      const done = await waitFor(() => !useLibraryStore.getState().scanning, 50_000, 200);
+      const s = useLibraryStore.getState();
+      const counts: Record<string, number> = {};
+      for (const k of REAL_ASSET_KINDS) counts[k] = 0;
+      for (const f of s.allFiles) counts[f.kind] = (counts[f.kind] ?? 0) + 1;
+      return { finished: done, totalFiles: s.allFiles.length, counts };
+    },
+  },
+  {
+    name: "set_filters",
+    title: "Filter",
+    description:
+      "Set filter facets on a tab (active by default), like the Filter popup. Only the facets you pass change; pass null to clear one. exts: file extensions. favorite: starred only. duration {min,max} in seconds (audio, video). size {min,max} in MB (model, document, video). res {min,max} in px on the longest edge (texture, video). modified {min,max} in unix seconds. excludeTerms: hide names containing any term. A facet that does not exist on the tab is an error.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        kind: { type: "string", enum: [...ASSET_KINDS] },
+        exts: { type: ["array", "null"], items: { type: "string" } },
+        favorite: { type: ["boolean", "null"] },
+        duration: { type: ["object", "null"], properties: { min: { type: ["number", "null"] }, max: { type: ["number", "null"] } } },
+        size: { type: ["object", "null"], properties: { min: { type: ["number", "null"] }, max: { type: ["number", "null"] } } },
+        res: { type: ["object", "null"], properties: { min: { type: ["number", "null"] }, max: { type: ["number", "null"] } } },
+        modified: { type: ["object", "null"], properties: { min: { type: ["number", "null"] }, max: { type: ["number", "null"] } } },
+        excludeTerms: { type: ["array", "null"], items: { type: "string" } },
+      },
+      additionalProperties: false,
+    },
+    handler: async (a) => {
+      const kind = kindArg(a.kind, true) ?? useLibraryStore.getState().activeTab;
+      const allowed = FILTER_FACETS_BY_KIND[kind] as readonly string[];
+      const tab = useLibraryStore.getState().tabs[kind];
+      const filters: TabFilters = { ...tab.filters };
+      let extFilter = tab.extFilter;
+      const need = (facet: string): void => {
+        if (!allowed.includes(facet)) throw new Error(`the ${kind} tab has no "${facet}" filter (it has: ${allowed.join(", ")})`);
+      };
+      if ("exts" in a) {
+        const list = a.exts === null ? [] : a.exts;
+        if (!Array.isArray(list)) throw new Error('"exts" must be an array or null');
+        const exts = list.map((e) => String(e).toLowerCase().replace(/^\./, ""));
+        const bad = exts.filter((e) => !EXTENSIONS[kind].includes(e));
+        if (bad.length > 0) throw new Error(`not ${kind} extensions: ${bad.join(", ")}`);
+        extFilter = new Set(exts);
+      }
+      if ("favorite" in a) {
+        need("favorite");
+        filters.favorite = a.favorite === true;
+      }
+      for (const facet of ["duration", "size", "res", "modified"] as const) {
+        if (!(facet in a)) continue;
+        need(facet);
+        const r = rangeArg(a[facet], facet);
+        filters[facet] =
+          facet === "res" || facet === "modified"
+            ? { min: r.min === null ? null : Math.round(r.min), max: r.max === null ? null : Math.round(r.max) }
+            : r;
+      }
+      if ("excludeTerms" in a) {
+        need("excludeTerms");
+        const list = a.excludeTerms === null ? [] : a.excludeTerms;
+        if (!Array.isArray(list)) throw new Error('"excludeTerms" must be an array or null');
+        filters.excludeTerms = new Set(list.map((t) => String(t).trim().toLowerCase()).filter(Boolean));
+      }
+      if (useLibraryStore.getState().activeTab !== kind) switchTab(kind);
+      useLibraryStore.getState().patchTab(kind, { filters, extFilter });
+      await settle();
+      const d = defaultFilters();
+      const active = allowed.filter((f) => JSON.stringify(filters[f as keyof TabFilters], setJson) !== JSON.stringify(d[f as keyof TabFilters], setJson));
+      return {
+        tab: kind,
+        activeFacets: [...(extFilter.size > 0 ? ["exts"] : []), ...active],
+        visibleCount: shuffleSourceRef.current.keys.length,
+      };
+    },
+  },
+  {
+    name: "copy_to_folder",
+    title: "Copy files to a folder",
+    description:
+      "Copy library files into an existing folder on disk — for importing picked assets into a project. Never overwrites: a file whose name already exists there is reported as skipped. Disabled unless the user enabled file copying in Settings → Agent access.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        paths: { type: "array", items: { type: "string" }, minItems: 1 },
+        dest: { type: "string", description: "Absolute path of an existing destination folder." },
+      },
+      required: ["paths", "dest"],
+      additionalProperties: false,
+    },
+    handler: async (a) => {
+      if (!useMcpStore.getState().allowCopy) {
+        throw new Error("file copying is turned off — the user can allow it in Settings → Agent access");
+      }
+      if (!Array.isArray(a.paths) || a.paths.length === 0) throw new Error('"paths" must be a non-empty array');
+      const paths = (a.paths as unknown[]).map((p) => findFile(str(p, "paths[]")).path);
+      const [copied, skipped] = await copyFiles(paths, str(a.dest, "dest"));
+      return { copied, skippedExisting: skipped };
+    },
   },
   {
     name: "switch_tab",
@@ -632,10 +988,17 @@ const TOOLS: Tool[] = [
       required: ["path"],
       additionalProperties: false,
     },
-    handler: (a) => {
+    handler: async (a) => {
       const path = str(a.path, "path");
       const root = useLibraryStore.getState().roots.find((r) => normPath(r) === normPath(path));
       if (root === undefined) throw new Error(`"${path}" is not a library root`);
+      // The one tool that takes something away from the user's setup, so the
+      // user confirms it — the agent's say-so is not enough.
+      const ok = await confirm(`An agent wants to remove this folder from the library:\n\n${root}\n\nFiles on disk are not touched.`, {
+        title: "Remove library folder?",
+        kind: "warning",
+      });
+      if (!ok) throw new Error("the user declined to remove that folder");
       removeRoot(root);
       return { roots: useLibraryStore.getState().roots };
     },
@@ -654,9 +1017,27 @@ const TOOLS: Tool[] = [
 
 const TOOL_BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
 
+/** JSON replacer that makes Sets comparable (they stringify as `{}`). */
+function setJson(_k: string, v: unknown): unknown {
+  return v instanceof Set ? [...v].sort() : v;
+}
+
+/** Whether the current settings let an agent call `t`. Exported for the test
+ *  and the settings modal, so the UI's list is the dispatcher's list. */
+export function toolAllowed(t: { name: string; readOnly?: boolean }, readOnly: boolean, allowCopy: boolean): boolean {
+  if (readOnly && t.readOnly !== true) return false;
+  if (t.name === "copy_to_folder" && !allowCopy) return false;
+  return true;
+}
+
+function offeredTools(): Tool[] {
+  const { readOnly, allowCopy } = useMcpStore.getState();
+  return TOOLS.filter((t) => toolAllowed(t, readOnly, allowCopy));
+}
+
 function toolList(): unknown {
   return {
-    tools: TOOLS.map((t) => ({
+    tools: offeredTools().map((t) => ({
       name: t.name,
       title: t.title,
       description: t.description,
@@ -682,8 +1063,25 @@ async function toolCall(params: unknown): Promise<unknown> {
     typeof p.arguments === "object" && p.arguments !== null && !Array.isArray(p.arguments)
       ? (p.arguments as Record<string, unknown>)
       : {};
+  const mcp = useMcpStore.getState();
+  const logArgs = JSON.stringify(args).slice(0, 200);
+  const fail = (message: string): unknown => {
+    useMcpStore.getState().record({ ts: Date.now(), tool: name, args: logArgs, ok: false, error: message });
+    return { result: { content: [{ type: "text", text: message }], isError: true } };
+  };
+  // Enforced here, not only by hiding the tool from tools/list: a client that
+  // cached the catalogue before the user flipped the switch must still be told no.
+  if (!toolAllowed(tool, mcp.readOnly, mcp.allowCopy)) {
+    return fail(
+      mcp.readOnly && tool.readOnly !== true
+        ? `"${name}" is unavailable: agent access is in read-only mode`
+        : `"${name}" is turned off in Settings → Agent access`,
+    );
+  }
   try {
     const result = await tool.handler(args);
+    useMcpStore.getState().record({ ts: Date.now(), tool: name, args: logArgs, ok: true });
+    if (isRaw(result)) return { result: { content: result.__content, isError: false } };
     const text = typeof result === "string" ? result : JSON.stringify(result ?? null, null, 2);
     return {
       result: {
@@ -693,8 +1091,7 @@ async function toolCall(params: unknown): Promise<unknown> {
       },
     };
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return { result: { content: [{ type: "text", text: message }], isError: true } };
+    return fail(err instanceof Error ? err.message : String(err));
   }
 }
 
@@ -721,7 +1118,7 @@ export function initMcpBridge(): void {
   });
 }
 
-/** The catalogue, for the settings UI. */
-export function mcpToolNames(): string[] {
-  return TOOLS.map((t) => t.name);
+/** The catalogue, for the settings UI: every tool, with whether it only reads. */
+export function mcpTools(): { name: string; readOnly: boolean }[] {
+  return TOOLS.map((t) => ({ name: t.name, readOnly: t.readOnly === true }));
 }

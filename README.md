@@ -42,9 +42,11 @@ in-memory — 20k+ file libraries stay smooth.
 - **About dialog** (settings menu) with the exact version, commit, and build date, plus the
   full third‑party attributions embedded in the app itself.
 - **Agent access (MCP)** — an opt‑in, token‑protected local MCP server so Claude Code,
-  Cursor, or any MCP client can search the library, select and preview files, play audio,
-  switch tabs, scope folders, and manage favorites and collections. Settings → Agent access
-  shows the ready‑to‑paste connection command.
+  Cursor, or any MCP client can search and filter the library, **see thumbnails**, read the
+  **PBR material grouping**, select and preview files, play audio, and manage favorites and
+  collections. A **read‑only mode**, an opt‑in permission for copying files into a project,
+  and a live activity list keep you in control. Settings → Agent access shows the
+  ready‑to‑paste connection command.
 
 ### Audio
 <p align="center">
@@ -107,9 +109,15 @@ in-memory — 20k+ file libraries stay smooth.
 - `mp4` `m4v` `mov` `webm` `mkv` `avi` `ogv` `mpg` play in‑app through the system media stack
   (whatever codecs the OS webview decodes), served with HTTP range support so long captures
   seek instantly.
-- Poster‑frame thumbnails in the grid, with the clip length and pixel size filled in as cells
-  come into view; a paused, loopable player in the inspector and a full transport fullscreen.
-- Facets for **duration** and **file size**; the list view gets Resolution and Length columns.
+- Poster‑frame thumbnails in the grid; **hover a cell and move across it to scrub** through
+  the clip. Length and pixel size are read from the file headers right after the scan, so
+  sorting and filtering work before a single thumbnail exists.
+- A reference‑clip player: **frame step** (`,` / `.`), **playback speed**, **loop**, and
+  **copy or save the current frame** as an image. Starting a clip pauses the audio player
+  and vice versa.
+- Clips the system can't decode (HEVC, ProRes, old AVI codecs) still get a poster if `ffmpeg`
+  is installed; nothing is bundled.
+- Facets for **duration**, **resolution**, and **file size**; sort by length or resolution.
 
 ---
 
@@ -119,7 +127,8 @@ in-memory — 20k+ file libraries stay smooth.
 | --- | --- |
 | ↑ / ↓ | Move selection (by row in a grid); auto‑plays on the Audio tab |
 | ← / → | Seek ∓2 s in the audio list · move one cell in a grid |
-| Space | Play / pause (Audio) · open the fullscreen preview (2D / 3D) |
+| Space | Play / pause (Audio, and a video in fullscreen) · open the fullscreen preview |
+| , / . | Step one frame back / forward (video fullscreen) |
 | Enter | Replay the current audio file |
 | L | Toggle loop |
 | F | Toggle favorite (the whole selection when the focused item is part of it) |

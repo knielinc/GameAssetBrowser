@@ -14,10 +14,26 @@ export function newMcpToken(): string {
   return [...raw].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** One tool call, for the activity list in the settings modal. */
+export interface McpLogEntry {
+  /** Unix ms. */
+  ts: number;
+  tool: string;
+  /** Compact, truncated argument summary — never the result. */
+  args: string;
+  ok: boolean;
+  /** Error text when `ok` is false. */
+  error?: string;
+}
+
+/** Session cap on the activity list. */
+const LOG_CAP = 200;
+
 /**
- * Agent access (MCP server) — the persisted switch/port/token plus the live
- * listener status. Persisted fields follow the Settings contract (settings.ts
- * subscribes to them); `running`/`boundPort`/`error` are session-only.
+ * Agent access (MCP server) — the persisted switches/port/token plus the live
+ * listener status and the session's activity log. Persisted fields follow the
+ * Settings contract (settings.ts subscribes to them); `running`/`boundPort`/
+ * `error`/`log` are session-only.
  *
  * The listener itself lives in Rust (src-tauri/src/mcp.rs); this store is the
  * one place that tells it to start or stop, so the toggle, the port edit, a
@@ -28,17 +44,25 @@ export interface McpState {
   enabled: boolean;
   port: number;
   token: string;
+  readOnly: boolean;
+  allowCopy: boolean;
   /** Live listener state, mirrored from the last start/stop result. */
   running: boolean;
   boundPort: number | null;
   /** Last start failure (port in use, …), cleared on the next success. */
   error: string | null;
+  /** Most-recent-first tool calls this session. */
+  log: McpLogEntry[];
 
   /** Replace from persisted settings (startup / import) and apply. */
   hydrate: (s: McpSettings) => void;
   setEnabled: (on: boolean) => void;
   setPort: (port: number) => void;
   regenerateToken: () => void;
+  setReadOnly: (on: boolean) => void;
+  setAllowCopy: (on: boolean) => void;
+  record: (entry: McpLogEntry) => void;
+  clearLog: () => void;
   /** Persisted slice, for settings.ts. */
   settings: () => McpSettings;
 }
@@ -68,12 +92,21 @@ export const useMcpStore = create<McpState>()((set, get) => {
     enabled: false,
     port: MCP_DEFAULT_PORT,
     token: "",
+    readOnly: false,
+    allowCopy: false,
     running: false,
     boundPort: null,
     error: null,
+    log: [],
 
     hydrate: (s) => {
-      set({ enabled: s.enabled, port: s.port, token: s.token });
+      set({
+        enabled: s.enabled,
+        port: s.port,
+        token: s.token,
+        readOnly: s.readOnly,
+        allowCopy: s.allowCopy,
+      });
       apply();
     },
 
@@ -95,9 +128,16 @@ export const useMcpStore = create<McpState>()((set, get) => {
       if (get().enabled) apply();
     },
 
+    // Neither needs a listener restart: the dispatcher reads them per call.
+    setReadOnly: (on) => set({ readOnly: on }),
+    setAllowCopy: (on) => set({ allowCopy: on }),
+
+    record: (entry) => set((s) => ({ log: [entry, ...s.log].slice(0, LOG_CAP) })),
+    clearLog: () => set({ log: [] }),
+
     settings: () => {
-      const { enabled, port, token } = get();
-      return { enabled, port, token };
+      const { enabled, port, token, readOnly, allowCopy } = get();
+      return { enabled, port, token, readOnly, allowCopy };
     },
   };
 });

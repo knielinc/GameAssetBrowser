@@ -100,7 +100,7 @@ export const DEFAULT_SETTINGS: Settings = {
   externalApps: [],
   // Token is empty here on purpose: DEFAULT_SETTINGS is a module constant and
   // must stay deterministic; sanitize() mints a real one when none is stored.
-  mcp: { enabled: false, port: MCP_DEFAULT_PORT, token: "" },
+  mcp: { enabled: false, port: MCP_DEFAULT_PORT, token: "", readOnly: false, allowCopy: false },
 };
 
 const SORT_DIRS: readonly SortDir[] = ["asc", "desc"];
@@ -300,6 +300,8 @@ function sanitizeMcp(raw: unknown): McpSettings {
     enabled: bool(r.enabled, d.enabled),
     port: Math.round(clampNum(r.port, 1024, 65535, d.port)),
     token,
+    readOnly: bool(r.readOnly, d.readOnly),
+    allowCopy: bool(r.allowCopy, d.allowCopy),
   };
 }
 
@@ -497,7 +499,13 @@ function installSubscriptions(): void {
   // Only the persisted trio — the runtime status (running/port/error) is
   // session state and must not churn the save.
   useMcpStore.subscribe((state, prev) => {
-    if (state.enabled !== prev.enabled || state.port !== prev.port || state.token !== prev.token) {
+    if (
+      state.enabled !== prev.enabled ||
+      state.port !== prev.port ||
+      state.token !== prev.token ||
+      state.readOnly !== prev.readOnly ||
+      state.allowCopy !== prev.allowCopy
+    ) {
       saveSettings();
     }
   });
@@ -601,6 +609,17 @@ function applySettings(settings: Settings): void {
 }
 
 /**
+ * The settings as they may leave the machine. An exported file gets mailed,
+ * committed and pasted into bug reports, so the agent-access block is reduced
+ * to its harmless half: no bearer token (a blank one is re-minted by
+ * `sanitize` wherever the file lands) and the server off — importing a file
+ * must never silently open a listener. Exported for the test.
+ */
+export function exportableSettings(s: Settings = currentSettings()): Settings {
+  return { ...s, mcp: { ...s.mcp, enabled: false, token: "", allowCopy: false } };
+}
+
+/**
  * "Export settings…": write the CURRENT settings as pretty JSON to a path the
  * user picks. Returns false if they cancel the dialog. The working settings
  * file keeps auto-saving to its usual location — this is an extra copy.
@@ -611,7 +630,7 @@ export async function exportSettings(): Promise<boolean> {
     filters: [{ name: "Settings", extensions: ["json"] }],
   });
   if (path === null) return false;
-  await settingsExport(path, JSON.stringify(currentSettings(), null, 2));
+  await settingsExport(path, JSON.stringify(exportableSettings(), null, 2));
   return true;
 }
 
@@ -636,7 +655,9 @@ export async function importSettings(): Promise<boolean> {
   } catch {
     throw new Error("That file isn't valid JSON.");
   }
-  const settings = sanitize(raw);
+  // Agent access is a property of THIS machine, not of the imported profile:
+  // keep the local switch, port, token and permissions whatever the file says.
+  const settings: Settings = { ...sanitize(raw), mcp: useMcpStore.getState().settings() };
   applySettings(settings);
   // Subscriptions are already installed by now, so applySettings' store writes
   // schedule a save on their own; call it explicitly too so the imported state

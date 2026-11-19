@@ -20,6 +20,7 @@ mod thumbcache;
 mod thumbs;
 mod tonemap;
 mod types;
+mod videometa;
 mod watcher;
 mod waveform;
 // winmode is Win32-only (tao maximize/fullscreen bug workaround). Off Windows a
@@ -632,6 +633,10 @@ pub fn run() {
             workflow::filter_dirs,
             workflow::copy_image_to_clipboard,
             workflow::open_with,
+            workflow::save_bytes,
+            workflow::copy_rgba_to_clipboard,
+            workflow::copy_files,
+            videometa::video_poster_ffmpeg,
             audio::commands::player_load,
             audio::commands::player_play,
             audio::commands::player_pause,

@@ -473,6 +473,20 @@ fn spawn_probes(app: &AppHandle, gen: u32, files: &[FileEntry]) {
             eprintln!("[scan] failed to spawn tex-meta thread: {e}");
         }
     }
+    let video_queue: Vec<(u32, String)> = files
+        .iter()
+        .filter(|f| matches!(f.kind, AssetKind::Video))
+        .map(|f| (f.id, f.path.clone()))
+        .collect();
+    if !video_queue.is_empty() {
+        let app = app.clone();
+        if let Err(e) = std::thread::Builder::new()
+            .name("video-meta".into())
+            .spawn(move || crate::videometa::probe_video_meta(app, video_queue, gen))
+        {
+            eprintln!("[scan] failed to spawn video-meta thread: {e}");
+        }
+    }
     {
         let app = app.clone();
         if let Err(e) = std::thread::Builder::new()

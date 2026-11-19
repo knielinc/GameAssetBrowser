@@ -131,6 +131,7 @@ const SORT_LABELS: Record<SortField, string> = {
   size: "Size",
   modified: "Modified",
   duration: "Length",
+  res: "Resolution",
 };
 
 const PLACEHOLDER: Record<AssetKind, string> = {

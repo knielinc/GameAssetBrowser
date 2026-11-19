@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState, type ReactElement } from "react";
 import { listen } from "@tauri-apps/api/event";
 import clsx from "clsx";
-import { Copy, FolderOpen, FolderTree, Image as ImageIcon, Pause, Play, X } from "lucide-react";
+import { Copy, Film, FolderOpen, FolderTree, Image as ImageIcon, Pause, Play, X } from "lucide-react";
+import { renderVideoThumb, videoThumbCache, videoThumbKey } from "./video/videoThumb";
 import { cancelDuplicates, findDuplicates, showInExplorer } from "../ipc/commands";
 import {
   DUPES_DONE,
@@ -40,6 +41,36 @@ function DupeThumb({ file }: { file: LibFile }): ReactElement {
       ) : (
         <div className="flex h-full w-full items-center justify-center">
           <ImageIcon size={16} className="text-faint opacity-40" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A video row's thumbnail: its poster frame from the webview-side cache
+ * (videoThumb), grabbed on demand. `useThumbSrc` cannot serve it — that path
+ * is the Rust `thumb://` cache, which never holds video.
+ */
+function DupeVideoThumb({ file }: { file: LibFile }): ReactElement {
+  const key = videoThumbKey(file);
+  const [url, setUrl] = useState<string | null>(() => videoThumbCache.get(key)?.url ?? null);
+  useEffect(() => {
+    let cancelled = false;
+    void renderVideoThumb(key, file.path, file.modified).then((t) => {
+      if (!cancelled) setUrl(t.url);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [key, file.path, file.modified]);
+  return (
+    <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-md bg-bg">
+      {url !== null ? (
+        <img src={url} alt="" draggable={false} className="h-full w-full object-cover" />
+      ) : (
+        <div className="flex h-full w-full items-center justify-center">
+          <Film size={16} className="text-faint opacity-40" />
         </div>
       )}
     </div>
@@ -244,6 +275,8 @@ export default function DuplicatesModal({ onClose }: { onClose: () => void }): R
                       </div>
                     ) : lf.kind === "audio" ? (
                       <DupePreviewButton file={lf} />
+                    ) : lf.kind === "video" ? (
+                      <DupeVideoThumb file={lf} />
                     ) : (
                       <DupeThumb file={lf} />
                     )}

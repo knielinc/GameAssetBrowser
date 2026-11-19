@@ -28,8 +28,39 @@ export interface VideoThumb {
   height: number;
 }
 
-const cache = new Map<string, VideoThumb>();
-export const videoThumbCache = cache;
+/**
+ * Bounded LRU. A poster is a ~5-10 KB data URL, so the cap is about memory
+ * discipline on a library of thousands of clips, not about any one entry: the
+ * Map's insertion order is the recency order (a hit re-inserts), and the oldest
+ * entry is dropped whole past the cap. A dropped clip simply re-grabs when it
+ * scrolls back — its duration/size already live in the library store.
+ */
+const CAP = 600;
+const store = new Map<string, VideoThumb>();
+export const videoThumbCache = {
+  get(key: string): VideoThumb | undefined {
+    const hit = store.get(key);
+    if (hit !== undefined) {
+      store.delete(key);
+      store.set(key, hit);
+    }
+    return hit;
+  },
+  has: (key: string): boolean => store.has(key),
+  set(key: string, value: VideoThumb): void {
+    store.delete(key);
+    store.set(key, value);
+    while (store.size > CAP) {
+      const oldest = store.keys().next().value;
+      if (oldest === undefined) break;
+      store.delete(oldest);
+    }
+  },
+  get size(): number {
+    return store.size;
+  },
+};
+const cache = videoThumbCache;
 
 export function videoThumbKey(f: { path: string; size: number; modified: number }): string {
   return `${f.path}|${f.size}|${f.modified}`;
@@ -143,8 +174,36 @@ export async function renderVideoThumb(
   return withSlot(async () => {
     const again = cache.get(key);
     if (again !== undefined) return again;
-    const t = await grab(path, modified);
+    let t = await grab(path, modified);
+    // The webview could not produce a frame (HEVC, ProRes, most AVI codecs).
+    // If the user has ffmpeg installed, borrow it for the poster — playback
+    // stays unsupported, but the grid stops being a wall of icons.
+    if (t.url === null && ffmpegUsable) {
+      const url = await ffmpegPoster(path);
+      if (url !== null) t = { ...t, url };
+    }
     cache.set(key, t);
     return t;
   });
+}
+
+/** Flipped off the first time ffmpeg turns out not to be installed, so a
+ *  folder of undecodable clips costs one failed spawn, not one per cell. */
+let ffmpegUsable = true;
+
+async function ffmpegPoster(path: string): Promise<string | null> {
+  try {
+    const { videoPosterFfmpeg } = await import("../../ipc/commands");
+    const png = await videoPosterFfmpeg(path, 1);
+    const blob = new Blob([png], { type: "image/png" });
+    return await new Promise<string | null>((resolve) => {
+      const r = new FileReader();
+      r.onload = () => resolve(typeof r.result === "string" ? r.result : null);
+      r.onerror = () => resolve(null);
+      r.readAsDataURL(blob);
+    });
+  } catch (e) {
+    if (String(e).includes("not available")) ffmpegUsable = false;
+    return null;
+  }
 }

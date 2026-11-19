@@ -4,10 +4,8 @@ import { useLibraryStore, type LibFile } from "./stores/libraryStore";
 /**
  * Idle thumbnail prefetch: warm thumbnails for files no grid has shown yet, so
  * switching to a tab (or scrolling into fresh rows) finds them already made
- * instead of paying the cost on first view. Four of the five kinds, each
- * through its own existing pipeline (video is deliberately NOT prefetched: a
- * poster grab holds a media-decoder session, and WebView2 caps those — idle
- * backfill would compete with the clip the user is actually watching):
+ * instead of paying the cost on first view. All five kinds, each through its
+ * own existing pipeline (video last and one grab at a time — see videoPhase):
  *
  * - Textures + audio: Rust decodes, via `background` requests that APPEND
  *   behind the decode queue and drop nothing — a visible cell or a pinned
@@ -65,6 +63,7 @@ const MODEL_CAP = 600;
  *  backfill shouldn't court it for one nobody asked about. */
 const MODEL_MAX_BYTES = 64 * 1024 * 1024;
 const DOC_CAP = 500;
+const VIDEO_CAP = 400;
 
 let started = false;
 
@@ -200,6 +199,34 @@ export function startThumbPrefetch(): void {
     return true;
   };
 
+  // ── phase 4: video posters (one <video> grab at a time) ───────────────────
+  // Last, and strictly one at a time: a grab holds a media-decoder session,
+  // WebView2 caps those, and the limiter in videoThumb is shared with visible
+  // cells. The idle gate above means no clip is being watched while this runs.
+  // Capped below the poster cache's own LRU size so backfill can never evict
+  // what it just warmed.
+  let videosDone = 0;
+  const videoPhase = async (s: ReturnType<typeof useLibraryStore.getState>): Promise<boolean> => {
+    if (videosDone >= VIDEO_CAP) return false;
+    const { renderVideoThumb, videoThumbCache, videoThumbKey } = await import(
+      "./components/video/videoThumb"
+    );
+    let next: LibFile | undefined;
+    for (const f of s.allFiles) {
+      if (f.kind !== "video") continue;
+      if (videoThumbCache.has(videoThumbKey(f))) continue;
+      if ((pathAttempts.get(f.path) ?? 0) >= 1) continue; // a grab is conclusive
+      next = f;
+      break;
+    }
+    if (next === undefined) return false;
+    pathAttempts.set(next.path, 1);
+    await renderVideoThumb(videoThumbKey(next), next.path, next.modified);
+    videosDone++;
+    schedule(TICK_MS);
+    return true;
+  };
+
   const tick = async (): Promise<void> => {
     try {
       const s = useLibraryStore.getState();
@@ -220,6 +247,7 @@ export function startThumbPrefetch(): void {
       if (await rustPhase(s)) return;
       if (await docPhase(s)) return;
       if (await modelPhase(s)) return;
+      if (await videoPhase(s)) return;
       schedule(IDLE_MS);
     } catch {
       schedule(IDLE_MS);

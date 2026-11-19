@@ -316,12 +316,27 @@ export default function FileList({ kind, files, items, onActivate }: FileListPro
             <Fragment key={h.field}>
               {/* Format sits before Length but is display-only (no new sort
                   fields), so it can't join ALL_HEADERS — headers are sort
-                  buttons keyed by SortField. */}
-              {h.field === "duration" && (
-                <span className="flex items-center justify-end text-[10px] font-medium uppercase tracking-widest text-dim">
-                  Format
-                </span>
-              )}
+                  buttons keyed by SortField. On the video list the column
+                  shows the pixel size and IS sortable (the `res` field). */}
+              {h.field === "duration" &&
+                (kind === "video" ? (
+                  <button
+                    type="button"
+                    onClick={() => setSort(kind, "res")}
+                    className={clsx(
+                      "flex items-center justify-end gap-1 text-[10px] font-medium uppercase tracking-widest transition-colors duration-[120ms]",
+                      sortField === "res" ? "text-text" : "text-dim hover:text-text",
+                    )}
+                  >
+                    Resolution
+                    {sortField === "res" &&
+                      (sortDir === "asc" ? <ChevronUp size={11} /> : <ChevronDown size={11} />)}
+                  </button>
+                ) : (
+                  <span className="flex items-center justify-end text-[10px] font-medium uppercase tracking-widest text-dim">
+                    Format
+                  </span>
+                ))}
               <button
                 type="button"
                 onClick={() => setSort(kind, h.field)}

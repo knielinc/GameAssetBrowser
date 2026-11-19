@@ -17,6 +17,7 @@ import type {
   SortField,
   ThumbBatch,
   ThumbInfo,
+  VideoMetaBatch,
   ViewMode,
 } from "../types";
 
@@ -225,6 +226,9 @@ export interface LibraryState {
   finishScan: (done: ScanDone) => void;
   mergeAudioMeta: (entries: AudioMetaBatch["entries"]) => void;
   mergeDims: (entries: DimensionBatch["entries"]) => void;
+  /** Video header probe batch: seconds into `durations`, pixel size into
+   *  `dims`. Routed to the re-scan buffer like the audio/dimension batches. */
+  mergeVideoMeta: (entries: VideoMetaBatch["entries"]) => void;
   mergeThumbs: (entries: ThumbBatch["entries"]) => void;
   /** Model thumbnails: rendered in the webview, so they arrive as a bare key
    *  with no image statistics (those are a texture-decode by-product). */
@@ -571,6 +575,21 @@ export const useLibraryStore = create<LibraryState>()((set) => ({
       }
       if (s.pending !== null) return {}; // buffered until the swap
       return { dimsVersion: s.dimsVersion + 1 };
+    }),
+
+  mergeVideoMeta: (entries) =>
+    set((s) => {
+      const durs = s.pending !== null ? s.pending.durations : s.durations;
+      const dims = s.pending !== null ? s.pending.dims : s.dims;
+      for (const [id, seconds, w, h] of entries) {
+        if (seconds > 0) durs.set(id, seconds);
+        if (w > 0 && h > 0) dims.set(id, [w, h]);
+      }
+      if (s.pending !== null) return {}; // buffered until the swap
+      return {
+        durationsVersion: s.durationsVersion + 1,
+        dimsVersion: s.dimsVersion + 1,
+      };
     }),
 
   mergeThumbs: (entries) =>

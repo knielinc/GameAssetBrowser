@@ -28,6 +28,9 @@ export default function SettingsMenu(): ReactElement {
   const [showAbout, setShowAbout] = useState(false);
   const [showMcp, setShowMcp] = useState(false);
   const mcpOn = useMcpStore((s) => s.running);
+  // Enabled but not listening (port taken, …) — surfaced on the gear itself,
+  // because the user turned this on once and has no reason to reopen the modal.
+  const mcpError = useMcpStore((s) => s.enabled && s.error !== null);
   const ref = useRef<HTMLDivElement | null>(null);
   const themeId = useThemeStore((s) => s.themeId);
   const setTheme = useThemeStore((s) => s.setTheme);
@@ -68,11 +71,17 @@ export default function SettingsMenu(): ReactElement {
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
         className={clsx(
-          "flex h-7 w-7 items-center justify-center rounded-full transition-colors duration-[120ms]",
+          "relative flex h-7 w-7 items-center justify-center rounded-full transition-colors duration-[120ms]",
           open ? "bg-accent-fill text-accent-fg" : "text-dim hover:bg-hover-strong hover:text-text",
         )}
       >
         <Settings size={14} />
+        {mcpError && (
+          <span
+            title="Agent access is on but the MCP server could not start — open Agent access (MCP)…"
+            className="absolute right-0 top-1.5 h-1.5 w-1.5 rounded-full bg-danger"
+          />
+        )}
       </button>
 
       {/* Left-anchored: the button lives on the left side of the header
@@ -181,8 +190,11 @@ export default function SettingsMenu(): ReactElement {
             <Bot size={13} className="shrink-0 text-faint" />
             Agent access (MCP)…
             <span
-              aria-label={mcpOn ? "running" : "off"}
-              className={clsx("ml-auto h-1.5 w-1.5 rounded-full", mcpOn ? "bg-kind-audio" : "bg-faint/40")}
+              aria-label={mcpError ? "failed to start" : mcpOn ? "running" : "off"}
+              className={clsx(
+                "ml-auto h-1.5 w-1.5 rounded-full",
+                mcpError ? "bg-danger" : mcpOn ? "bg-kind-audio" : "bg-faint/40",
+              )}
             />
           </button>
           {/* Build stamp + the licensing this ships under, including the

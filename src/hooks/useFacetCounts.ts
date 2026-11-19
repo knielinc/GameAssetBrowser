@@ -229,7 +229,8 @@ export function useFacetCounts(
   const hasSize = kind === "model" || kind === "document" || kind === "video";
   const durationsVersion = useLibraryStore((s) => (hasDurations ? s.durationsVersion : 0));
   const dims = useLibraryStore((s) => s.dims);
-  const dimsVersion = useLibraryStore((s) => (kind === "texture" ? s.dimsVersion : 0));
+  const hasDims = kind === "texture" || kind === "video";
+  const dimsVersion = useLibraryStore((s) => (hasDims ? s.dimsVersion : 0));
   const audioMeta = useLibraryStore((s) => s.audioMeta);
   const audioMetaVersion = useLibraryStore((s) => (kind === "audio" ? s.audioMetaVersion : 0));
   const thumbs = useLibraryStore((s) => s.thumbs);
@@ -252,7 +253,7 @@ export function useFacetCounts(
     const durActive = hasDurations && rangeActive(flt.duration);
     const chanActive = kind === "texture" && flt.channels.size > 0;
     const matActive = kind === "texture" && flt.material && membership !== null;
-    const resActive = kind === "texture" && rangeActive(flt.res);
+    const resActive = hasDims && rangeActive(flt.res);
     const sqActive = kind === "texture" && flt.square;
     const potActive = kind === "texture" && flt.pot;
     const sizeActive = hasSize && rangeActive(flt.size);
@@ -356,7 +357,7 @@ export function useFacetCounts(
 
       // Measured BEFORE the query gate: domains cover the whole scope.
       const d = hasDurations ? durations.get(f.id) : undefined;
-      const dm = kind === "texture" ? dims.get(f.id) : undefined;
+      const dm = hasDims ? dims.get(f.id) : undefined;
       const edge = dm === undefined ? null : Math.max(dm[0], dm[1]);
       // Probe-derived bucket memberships, computed once per file and reused
       // for presence, predicate, and numerator — the channelGroupOf pattern.
@@ -491,7 +492,7 @@ export function useFacetCounts(
         kind !== "texture" || membership === null
           ? null
           : { count: matCount, selected: flt.material },
-      res: kind !== "texture" ? null : histogram(resValues, true, asRangeDomain(resDomain)),
+      res: !hasDims ? null : histogram(resValues, true, asRangeDomain(resDomain)),
       shape:
         kind !== "texture"
           ? null
@@ -505,5 +506,5 @@ export function useFacetCounts(
       visible,
       scoped,
     };
-  }, [kind, hasDurations, hasSize, allFiles, folderScopes, hiddenFolders, nestedFolders, collMembers, favorites, collections, debouncedQuery, extFilter, filters, durations, durationsVersion, dims, dimsVersion, audioMeta, audioMetaVersion, thumbs, thumbsVersion, membership]);
+  }, [kind, hasDurations, hasSize, hasDims, allFiles, folderScopes, hiddenFolders, nestedFolders, collMembers, favorites, collections, debouncedQuery, extFilter, filters, durations, durationsVersion, dims, dimsVersion, audioMeta, audioMetaVersion, thumbs, thumbsVersion, membership]);
 }

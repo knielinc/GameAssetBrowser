@@ -134,6 +134,40 @@ export function settingsImport(path: string): Promise<string> {
   return invoke<string>("settings_import", { path });
 }
 
+/** One PNG poster frame from the user's own `ffmpeg` (if installed), for clips
+ *  the webview cannot decode. Rejects when ffmpeg is missing or fails. */
+export function videoPosterFfmpeg(path: string, seconds: number): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>("video_poster_ffmpeg", { path, seconds });
+}
+
+/** Write `data` to `path` (a path from the native save dialog). Raw body:
+ *  `[u32 path_len LE][path utf8][bytes]` — see workflow::save_bytes. */
+export function saveBytes(path: string, data: Uint8Array): Promise<void> {
+  const p = new TextEncoder().encode(path);
+  const body = new Uint8Array(4 + p.length + data.length);
+  new DataView(body.buffer).setUint32(0, p.length, true);
+  body.set(p, 4);
+  body.set(data, 4 + p.length);
+  return invoke<void>("save_bytes", body);
+}
+
+/** Put raw RGBA pixels on the OS clipboard (a video frame). Raw body:
+ *  `[u32 w LE][u32 h LE][rgba]` — see workflow::copy_rgba_to_clipboard. */
+export function copyRgbaToClipboard(width: number, height: number, rgba: Uint8ClampedArray): Promise<void> {
+  const body = new Uint8Array(8 + rgba.length);
+  const dv = new DataView(body.buffer);
+  dv.setUint32(0, width, true);
+  dv.setUint32(4, height, true);
+  body.set(rgba, 8);
+  return invoke<void>("copy_rgba_to_clipboard", body);
+}
+
+/** Copy library files into an existing folder, never overwriting. Resolves to
+ *  `[copied destination paths, skipped names]`. */
+export function copyFiles(paths: string[], dest: string): Promise<[string[], string[]]> {
+  return invoke<[string[], string[]]>("copy_files", { paths, dest });
+}
+
 // ---- MCP server (Settings → Agent access) ----
 
 /** Start the loopback MCP listener on `port` (0 = ephemeral). Resolves to the
