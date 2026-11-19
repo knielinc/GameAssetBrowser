@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import clsx from "clsx";
-import { AppWindow, BarChart3, Check, CopyCheck, Info, Settings } from "lucide-react";
+import { AppWindow, BarChart3, Bot, Check, CopyCheck, Info, Settings } from "lucide-react";
 import { MAX_SCALE, MIN_SCALE, THEMES, useThemeStore } from "../stores/theme";
+import { useMcpStore } from "../stores/mcpStore";
 import AboutModal from "./AboutModal";
 import DuplicatesModal from "./DuplicatesModal";
 import ExternalAppsModal from "./ExternalAppsModal";
+import McpModal from "./McpModal";
 import StatsModal from "./StatsModal";
 
 /**
@@ -24,6 +26,8 @@ export default function SettingsMenu(): ReactElement {
   const [showStats, setShowStats] = useState(false);
   const [showApps, setShowApps] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
+  const [showMcp, setShowMcp] = useState(false);
+  const mcpOn = useMcpStore((s) => s.running);
   const ref = useRef<HTMLDivElement | null>(null);
   const themeId = useThemeStore((s) => s.themeId);
   const setTheme = useThemeStore((s) => s.setTheme);
@@ -164,6 +168,23 @@ export default function SettingsMenu(): ReactElement {
           <div className="mb-1.5 mt-4 text-[10px] font-medium uppercase tracking-wide text-faint">
             App
           </div>
+          {/* MCP server for coding agents (Claude Code, Cursor, …). The dot
+              mirrors the listener's live state so "is it on?" needs no click. */}
+          <button
+            type="button"
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-dim transition-colors duration-[120ms] hover:bg-hover-strong hover:text-text"
+            onClick={() => {
+              setOpen(false);
+              setShowMcp(true);
+            }}
+          >
+            <Bot size={13} className="shrink-0 text-faint" />
+            Agent access (MCP)…
+            <span
+              aria-label={mcpOn ? "running" : "off"}
+              className={clsx("ml-auto h-1.5 w-1.5 rounded-full", mcpOn ? "bg-kind-audio" : "bg-faint/40")}
+            />
+          </button>
           {/* Build stamp + the licensing this ships under, including the
               third-party attributions the MIT/Apache-2.0 notices require. */}
           <button
@@ -184,6 +205,7 @@ export default function SettingsMenu(): ReactElement {
       {showStats && <StatsModal onClose={() => setShowStats(false)} />}
       {showApps && <ExternalAppsModal onClose={() => setShowApps(false)} />}
       {showAbout && <AboutModal onClose={() => setShowAbout(false)} />}
+      {showMcp && <McpModal onClose={() => setShowMcp(false)} />}
     </div>
   );
 }

@@ -17,7 +17,7 @@ use crate::texmeta;
 use crate::watcher;
 use crate::types::{
     events, AssetKind, FileEntry, ScanBatch, ScanDone, AUDIO_EXTENSIONS, DOCUMENT_EXTENSIONS,
-    MODEL_EXTENSIONS, SKIP_DIRS, TEXTURE_EXTENSIONS,
+    MODEL_EXTENSIONS, SKIP_DIRS, TEXTURE_EXTENSIONS, VIDEO_EXTENSIONS,
 };
 
 const BATCH_SIZE: usize = 1000;
@@ -509,6 +509,8 @@ fn classify(path: &Path) -> Option<(String, AssetKind)> {
         // "readme.md" IS the document we want to surface, unlike a readme
         // *image* masquerading as a texture.
         AssetKind::Document
+    } else if VIDEO_EXTENSIONS.contains(&e) {
+        AssetKind::Video
     } else {
         return None;
     };

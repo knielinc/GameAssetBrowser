@@ -18,6 +18,7 @@ import {
   type SampleRateBucket,
   type CollectionSettings,
   type ExternalAppSettings,
+  type McpSettings,
   type RecentSettings,
   type RangeFilter,
   type Settings,
@@ -39,6 +40,7 @@ import { useAtlasStore } from "./atlasStore";
 import { useExternalAppsStore } from "./externalApps";
 import { RECENTS_CAP, useFavoritesStore } from "./favoritesStore";
 import { usePlayerStore } from "./playerStore";
+import { MCP_DEFAULT_PORT, newMcpToken, useMcpStore } from "./mcpStore";
 
 function defaultFilterSettings(): TabFilterSettings {
   return {
@@ -86,6 +88,7 @@ export const DEFAULT_SETTINGS: Settings = {
     texture: defaultTabSettings("texture"),
     model: defaultTabSettings("model"),
     document: defaultTabSettings("document"),
+    video: defaultTabSettings("video"),
   },
   folderScopes: [],
   hiddenFolders: [],
@@ -95,6 +98,9 @@ export const DEFAULT_SETTINGS: Settings = {
   collections: [],
   recents: [],
   externalApps: [],
+  // Token is empty here on purpose: DEFAULT_SETTINGS is a module constant and
+  // must stay deterministic; sanitize() mints a real one when none is stored.
+  mcp: { enabled: false, port: MCP_DEFAULT_PORT, token: "" },
 };
 
 const SORT_DIRS: readonly SortDir[] = ["asc", "desc"];
@@ -231,6 +237,7 @@ function upgradeV1(old: SettingsV1): Record<string, unknown> {
       texture: defaultTabSettings("texture"),
       model: defaultTabSettings("model"),
       document: defaultTabSettings("document"),
+      video: defaultTabSettings("video"),
     },
   };
 }
@@ -261,6 +268,7 @@ export function sanitize(raw: unknown): Settings {
       texture: sanitizeTab("texture", tabs.texture),
       model: sanitizeTab("model", tabs.model),
       document: sanitizeTab("document", tabs.document),
+      video: sanitizeTab("video", tabs.video),
     },
     // Absent in files written before this feature → default to empty. Stale
     // entries (folders since deleted) are pruned after the next scan by
@@ -276,6 +284,22 @@ export function sanitize(raw: unknown): Settings {
     collections: sanitizeCollections(v2.collections),
     recents: sanitizeRecents(v2.recents),
     externalApps: sanitizeExternalApps(v2.externalApps),
+    mcp: sanitizeMcp(v2.mcp),
+  };
+}
+
+/** Off unless the file says on; port clamped to the unprivileged range; a
+ *  missing/short token is replaced by a fresh one, so the UI always has a
+ *  real secret to show and the Rust side's length check never trips. */
+function sanitizeMcp(raw: unknown): McpSettings {
+  const d = DEFAULT_SETTINGS.mcp;
+  const r = isObj(raw) ? raw : {};
+  const token =
+    typeof r.token === "string" && /^[0-9a-f]{32,}$/i.test(r.token) ? r.token : newMcpToken();
+  return {
+    enabled: bool(r.enabled, d.enabled),
+    port: Math.round(clampNum(r.port, 1024, 65535, d.port)),
+    token,
   };
 }
 
@@ -394,6 +418,7 @@ function currentSettings(): Settings {
       texture: tabToSettings(lib.tabs.texture),
       model: tabToSettings(lib.tabs.model),
       document: tabToSettings(lib.tabs.document),
+      video: tabToSettings(lib.tabs.video),
     },
     folderScopes: lib.folderScopes,
     hiddenFolders: lib.hiddenFolders,
@@ -403,6 +428,7 @@ function currentSettings(): Settings {
     collections: fav.collections.map((c) => ({ name: c.name, paths: [...c.paths] })),
     recents: fav.recents.map((r) => ({ ...r })),
     externalApps: useExternalAppsStore.getState().apps.map((a) => ({ ...a })),
+    mcp: useMcpStore.getState().settings(),
   };
 }
 
@@ -466,6 +492,14 @@ function installSubscriptions(): void {
   // Same fresh-identity contract as the favorites store above.
   useExternalAppsStore.subscribe((state, prev) => {
     if (state.apps !== prev.apps) saveSettings();
+  });
+
+  // Only the persisted trio — the runtime status (running/port/error) is
+  // session state and must not churn the save.
+  useMcpStore.subscribe((state, prev) => {
+    if (state.enabled !== prev.enabled || state.port !== prev.port || state.token !== prev.token) {
+      saveSettings();
+    }
   });
 
   usePlayerStore.subscribe((state, prev) => {
@@ -551,6 +585,8 @@ function applySettings(settings: Settings): void {
     .getState()
     .hydrate(settings.favorites, settings.collections, settings.recents);
   useExternalAppsStore.getState().hydrate(settings.externalApps);
+  // Hydrate starts or stops the listener to match `enabled`.
+  useMcpStore.getState().hydrate(settings.mcp);
   usePlayerStore.setState({
     volume: settings.volume,
     loop: settings.loop,

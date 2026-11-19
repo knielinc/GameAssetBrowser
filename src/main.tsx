@@ -3,12 +3,16 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./styles.css";
 import { initIpcEvents } from "./ipc/events";
+import { initMcpBridge } from "./mcp/server";
 import { loadSettings } from "./stores/settings";
 import { rescanRoots } from "./stores/libraryStore";
 
 // Wire backend event listeners once, at module scope — NOT inside a React
 // effect, where StrictMode's double-mount would double-subscribe.
 initIpcEvents();
+// Same for the MCP request bridge (Settings → Agent access). Listening is
+// free; nothing arrives until the user enables the server.
+initMcpBridge();
 
 /** Input types where the caret/clipboard native menu is still wanted. */
 const TEXT_INPUT_TYPES = new Set(["text", "search", "email", "url", "tel", "password", "number"]);

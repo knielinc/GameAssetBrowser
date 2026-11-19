@@ -139,6 +139,7 @@ const PLACEHOLDER: Record<AssetKind, string> = {
   texture: "Search 2D…",
   model: "Search 3D…",
   document: "Search documents…",
+  video: "Search videos…",
 };
 
 /** Close a popup on outside-click or Escape. Escape is captured + stopped so it

@@ -1,23 +1,13 @@
 import { useEffect, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { filterDirs } from "../ipc/commands";
-import { rescanRoots, useLibraryStore } from "../stores/libraryStore";
+import { addFoldersFromPaths } from "../stores/libraryStore";
 import { isDragOutActive } from "../dragOut";
 
 /** Merge dropped DIRECTORIES into the roots and rescan — the drop twin of
- *  addFolders(), sharing its merge-then-rescan shape. Files in the drop are
- *  silently ignored (the Rust gate returns only real directories). */
+ *  addFolders(). Files in the drop are silently ignored (the Rust gate inside
+ *  addFoldersFromPaths returns only real directories). */
 async function addDroppedRoots(paths: string[]): Promise<void> {
-  const dirs = await filterDirs(paths);
-  if (dirs.length === 0) return;
-  const state = useLibraryStore.getState();
-  const merged = [...state.roots];
-  for (const d of dirs) {
-    if (!merged.includes(d)) merged.push(d);
-  }
-  if (merged.length === state.roots.length) return;
-  state.setRoots(merged);
-  await rescanRoots(merged);
+  await addFoldersFromPaths(paths);
 }
 
 /**

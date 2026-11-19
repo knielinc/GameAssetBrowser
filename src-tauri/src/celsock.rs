@@ -77,7 +77,7 @@ fn origin_allowed(origin: &str) -> bool {
 
 /// Constant-time comparison. A plain `==` short-circuits on the first differing
 /// byte, which leaks the token prefix through timing to anything that can retry.
-fn ct_eq(a: &str, b: &str) -> bool {
+pub(crate) fn ct_eq(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     if a.len() != b.len() {
         return false;

@@ -23,6 +23,10 @@
 //   cel_socket          {}                              → Promise<CelSocket | null> (loopback WebSocket coordinates for
 //                                                          layered payloads; null when the listener failed to bind and
 //                                                          callers should stay on `cels://`. See celsock.rs.)
+//   mcp_start           { port: number, token: string } → Promise<number> (bound port; rejects when the port is taken)
+//   mcp_stop            {}
+//   mcp_status          {}                              → Promise<{ running: boolean, port: number | null }>
+//   mcp_respond         { id: number, response: unknown } // answer one bridged `mcp:request` event (see src/mcp/server.ts)
 
 import { schemeBase } from "./platform";
 
@@ -32,12 +36,12 @@ import { schemeBase } from "./platform";
  * of every real kind at once (useVisibleFiles bypasses its `f.kind === kind`
  * filter for it). It leads the list so it's the default landing tab.
  */
-export type AssetKind = "all" | "audio" | "texture" | "model" | "document";
-export const ASSET_KINDS = ["all", "audio", "texture", "model", "document"] as const;
-/** The four real, file-backed kinds — everything except the "all" pseudo-tab.
+export type AssetKind = "all" | "audio" | "texture" | "model" | "document" | "video";
+export const ASSET_KINDS = ["all", "audio", "texture", "model", "document", "video"] as const;
+/** The five real, file-backed kinds — everything except the "all" pseudo-tab.
  *  Iterate this for anything keyed by a file's actual kind: per-kind stat
  *  tables, external-app targets, folder-tree counts. */
-export const REAL_ASSET_KINDS = ["audio", "texture", "model", "document"] as const;
+export const REAL_ASSET_KINDS = ["audio", "texture", "model", "document", "video"] as const;
 
 /** Count-readout noun per kind ("623 of 11,501 files"). Shared by StatusBar
  *  and the filter popup so the two readouts can never disagree. */
@@ -47,6 +51,7 @@ export const NOUN: Record<AssetKind, string> = {
   texture: "2D files",
   model: "3D files",
   document: "documents",
+  video: "videos",
 };
 
 export interface FileEntry {
@@ -205,15 +210,29 @@ export const DOCUMENT_EXTENSIONS = [
   "epub", "mobi", "azw", "azw3", "fb2", "fbz", "cbz",
 ] as const;
 
-/** Per-kind extension vocabularies. Mirrors the four lists in types.rs. The
- *  "all" entry is the union — the four real kinds' extensions are disjoint, so
+/** Video clips — played by the webview's own media stack over the range-capable
+ *  `video://` scheme; the poster frame is grabbed from a <video> element
+ *  (components/video/videoThumb.ts). Mirrors types.rs. */
+export const VIDEO_EXTENSIONS = [
+  "mp4", "m4v", "mov", "webm", "mkv", "avi", "ogv", "mpg", "mpeg",
+] as const;
+
+/** Per-kind extension vocabularies. Mirrors the five lists in types.rs. The
+ *  "all" entry is the union — the five real kinds' extensions are disjoint, so
  *  no dedupe is needed; it drives the All tab's format facet + ext sanitizer. */
 export const EXTENSIONS: Record<AssetKind, readonly string[]> = {
-  all: [...AUDIO_EXTENSIONS, ...TEXTURE_EXTENSIONS, ...MODEL_EXTENSIONS, ...DOCUMENT_EXTENSIONS],
+  all: [
+    ...AUDIO_EXTENSIONS,
+    ...TEXTURE_EXTENSIONS,
+    ...MODEL_EXTENSIONS,
+    ...DOCUMENT_EXTENSIONS,
+    ...VIDEO_EXTENSIONS,
+  ],
   audio: AUDIO_EXTENSIONS,
   texture: TEXTURE_EXTENSIONS,
   model: MODEL_EXTENSIONS,
   document: DOCUMENT_EXTENSIONS,
+  video: VIDEO_EXTENSIONS,
 };
 
 export type SortField = "name" | "size" | "modified" | "ext" | "duration";
@@ -233,6 +252,9 @@ export const SORT_FIELDS_BY_KIND: Record<AssetKind, readonly SortField[]> = {
   texture: ["name", "ext", "size", "modified"],
   model: ["name", "ext", "size", "modified"],
   document: ["name", "ext", "size", "modified"],
+  // Video durations come from the poster-frame grab (the <video> element's
+  // loadedmetadata), landing in the same `durations` map audio uses.
+  video: ["name", "ext", "size", "modified", "duration"],
 };
 
 // ---- filter facets ----
@@ -315,14 +337,14 @@ export const SAMPLE_RATE_BUCKET_LABEL: Record<SampleRateBucket, string> = {
 /** Persisted twin of TabState.filters (Sets → arrays; RangeFilter is already
  *  plain JSON and persists as-is). */
 export interface TabFilterSettings {
-  duration: RangeFilter;       // audio only — seconds, decimals allowed
+  duration: RangeFilter;       // audio + video — seconds, decimals allowed
   modified: RangeFilter;       // all kinds — unix seconds, day-granular from the UI
   channels: string[];          // ChannelGroup[] — texture only
   material: boolean;           // texture only — on = member of a material group
   res: RangeFilter;            // texture only — px, applied to max(w, h), integers
   square: boolean;             // texture only
   pot: boolean;                // texture only
-  size: RangeFilter;           // model only — MB (× MIB internally)
+  size: RangeFilter;           // model / document / video — MB (× MIB internally)
   colors: string[];            // ColorBucket[] — texture only
   audioChannels: string[];     // AudioChannelGroup[] — audio only
   sampleRates: string[];       // SampleRateBucket[] — audio only
@@ -354,6 +376,7 @@ export const FILTER_FACETS_BY_KIND = {
   texture: ["favorite", "collections", "channels", "material", "colors", "res", "square", "pot", "modified", "excludeTerms"],
   model: ["favorite", "collections", "size", "modified", "excludeTerms"],
   document: ["favorite", "collections", "size", "modified", "excludeTerms"],
+  video: ["favorite", "collections", "duration", "size", "modified", "excludeTerms"],
 } as const satisfies Record<AssetKind, readonly (keyof TabFilterSettings)[]>;
 
 /** Per-tab persisted view state. */
@@ -404,6 +427,17 @@ export interface ExternalAppSettings {
   exts?: string[];
 }
 
+/** Agent access (SettingsMenu → Agent access…): the MCP server's switch, port
+ *  and bearer token. The token is persisted on purpose — an agent's config file
+ *  names it, so it must survive a restart (see src-tauri/src/mcp.rs). */
+export interface McpSettings {
+  enabled: boolean;
+  /** 1024–65535. */
+  port: number;
+  /** 32 hex chars from crypto.getRandomValues; regenerable from the UI. */
+  token: string;
+}
+
 export interface Settings {
   version: 2;
   roots: string[];
@@ -438,4 +472,6 @@ export interface Settings {
   /** "Open with…" apps (SettingsMenu → External apps…). Absent pre-feature →
    *  empty. */
   externalApps: ExternalAppSettings[];
+  /** MCP server for coding agents. Absent pre-feature → off. */
+  mcp: McpSettings;
 }

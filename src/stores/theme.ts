@@ -155,6 +155,7 @@ const DARK_MODE: Vars = {
   "--color-kind-texture": "#66c6dc",
   "--color-kind-model": "#ffb454",
   "--color-kind-document": "#b79cff",
+  "--color-kind-video": "#f08fb8",
   "--color-star": "#ffc53d",
   "--color-ch-bc": "#e7b15c",
   "--color-ch-n": "#7e8cf6",
@@ -195,6 +196,7 @@ const LIGHT_MODE: Vars = {
   "--color-kind-texture": "#0f6f86",
   "--color-kind-model": "#96590a",
   "--color-kind-document": "#6a45cf",
+  "--color-kind-video": "#b4296a",
   // Deliberately NOT darkened to the 4.5:1 the kind hues above take. Those are
   // text; this is a filled glyph, and dragging a gold down to text contrast on
   // white lands in brown — the exact thing this token exists to avoid. Gold at

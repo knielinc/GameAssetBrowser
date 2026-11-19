@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { open } from "@tauri-apps/plugin-dialog";
-import { startScan } from "../ipc/commands";
+import { filterDirs, startScan } from "../ipc/commands";
 import { ASSET_KINDS, FILTER_FACETS_BY_KIND, emptyRange, rangeActive } from "../types";
 import type {
   AssetKind,
@@ -229,6 +229,12 @@ export interface LibraryState {
   /** Model thumbnails: rendered in the webview, so they arrive as a bare key
    *  with no image statistics (those are a texture-decode by-product). */
   setModelThumbs: (entries: [id: number, key: string][]) => void;
+  /** Video metadata learned by the webview while grabbing the poster frame
+   *  (components/video/videoThumb.ts): duration into `durations`, pixel size
+   *  into `dims` — the same maps the audio and texture probes feed, so the
+   *  Length column, duration facet and resolution readout work unchanged. 0 =
+   *  unknown for any field; only real values are stored. */
+  setVideoMeta: (id: number, seconds: number, w: number, h: number) => void;
   /** Forget the records naming these cache keys, so the next visible-range
    *  flush re-requests a decode. Called when `tex://`/`thumb://` 404s: the Rust
    *  pixel cache is a bounded LRU, so a key we still hold can outlive its
@@ -305,7 +311,7 @@ function defaultTab(kind: AssetKind): TabState {
     // Audio's list is the workflow that already works; visual assets are
     // scanned by eye, so they default to the grid. Documents are read by name
     // (and previewed one at a time), so they list like audio. "all" is a visual
-    // mixed browse → grid.
+    // mixed browse → grid; video is scanned by poster frame → grid.
     viewMode: kind === "audio" || kind === "document" ? "list" : "grid",
     cellSize: 132,
     groupMaterials: true,
@@ -321,6 +327,7 @@ export function defaultTabs(): Record<AssetKind, TabState> {
     texture: defaultTab("texture"),
     model: defaultTab("model"),
     document: defaultTab("document"),
+    video: defaultTab("video"),
   };
 }
 
@@ -591,6 +598,23 @@ export const useLibraryStore = create<LibraryState>()((set) => ({
         s.thumbs.set(id, { key, info: null });
       }
       return { thumbsVersion: s.thumbsVersion + 1 };
+    }),
+
+  setVideoMeta: (id, seconds, w, h) =>
+    set((s) => {
+      // Never during a buffered re-scan: the id is a LIVE id and the live maps
+      // are what's shown; the buffered maps belong to the new ids. A cell that
+      // re-reports after the swap repopulates them (VideoCell re-checks).
+      const patch: Partial<LibraryState> = {};
+      if (seconds > 0 && s.durations.get(id) !== seconds) {
+        s.durations.set(id, seconds);
+        patch.durationsVersion = s.durationsVersion + 1;
+      }
+      if (w > 0 && h > 0 && !s.dims.has(id)) {
+        s.dims.set(id, [w, h]);
+        patch.dimsVersion = s.dimsVersion + 1;
+      }
+      return patch;
     }),
 
   forgetThumbs: (keys) =>
@@ -927,15 +951,29 @@ export async function rescanRoots(roots?: string[]): Promise<void> {
 export async function addFolders(): Promise<void> {
   const picked = await open({ directory: true, multiple: true });
   if (picked === null) return;
-  const pickedList = Array.isArray(picked) ? picked : [picked];
+  await addFoldersFromPaths(Array.isArray(picked) ? picked : [picked]);
+}
+
+/**
+ * Merge already-known folder paths into the roots and rescan — the shared tail
+ * of the picker, the drop-to-add overlay and the MCP `add_root` tool. Only
+ * directories are accepted (`filter_dirs`); returns the ones actually added.
+ */
+export async function addFoldersFromPaths(paths: readonly string[]): Promise<string[]> {
+  const dirs = await filterDirs([...paths]);
   const state = useLibraryStore.getState();
   const merged = [...state.roots];
-  for (const p of pickedList) {
-    if (!merged.includes(p)) merged.push(p);
+  const added: string[] = [];
+  for (const p of dirs) {
+    if (!merged.includes(p)) {
+      merged.push(p);
+      added.push(p);
+    }
   }
-  if (merged.length === state.roots.length) return;
+  if (added.length === 0) return added;
   state.setRoots(merged);
   await rescanRoots(merged);
+  return added;
 }
 
 /** Remove one root folder and rescan what remains. */

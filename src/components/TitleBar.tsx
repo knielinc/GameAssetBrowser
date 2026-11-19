@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactElement } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import clsx from "clsx";
-import { AudioLines, Box, Copy, FileText, Image, LayoutGrid, Maximize2, Minimize2, Minus, Square, X } from "lucide-react";
+import { AudioLines, Box, Copy, FileText, Film, Image, LayoutGrid, Maximize2, Minimize2, Minus, Square, X } from "lucide-react";
 import { scopePredicate, useLibraryStore } from "../stores/libraryStore";
 import { ASSET_KINDS, type AssetKind } from "../types";
 import { switchTab } from "../stores/tabs";
@@ -36,6 +36,7 @@ const TAB_META: Record<AssetKind, { label: string; icon: typeof Box; hue: string
   texture: { label: "2D", icon: Image, hue: "text-kind-texture" },
   model: { label: "3D", icon: Box, hue: "text-kind-model" },
   document: { label: "Docs", icon: FileText, hue: "text-kind-document" },
+  video: { label: "Video", icon: Film, hue: "text-kind-video" },
 };
 
 function ControlButton({
@@ -78,7 +79,7 @@ export default function TitleBar(): ReactElement {
   // three. Same derivation the tab row used before it moved up here.
   const counts = useMemo(() => {
     const inScope = scopePredicate(folderScopes, hiddenFolders, nestedFolders);
-    const c: Record<AssetKind, number> = { all: 0, audio: 0, texture: 0, model: 0, document: 0 };
+    const c: Record<AssetKind, number> = { all: 0, audio: 0, texture: 0, model: 0, document: 0, video: 0 };
     for (const f of allFiles) {
       if (!inScope(f.path)) continue;
       c[f.kind]++;

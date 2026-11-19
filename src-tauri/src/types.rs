@@ -46,6 +46,19 @@ pub const DOCUMENT_EXTENSIONS: [&str; 11] = [
     "epub", "mobi", "azw", "azw3", "fb2", "fbz", "cbz",
 ];
 
+/// Video clips shipped with asset packs — turnarounds, VFX reference, trailers,
+/// captured gameplay. Nothing is decoded in Rust: the webview's own media
+/// stack plays them over the range-capable `video://` scheme, and the poster
+/// frame for the grid is grabbed from a `<video>` element in the frontend
+/// (components/video/videoThumb.ts). The list is what WebView2 / WKWebView /
+/// webkit2gtk can reasonably be expected to play; `mkv`/`avi` are containers
+/// whose playability depends on the codec inside, and are listed because
+/// seeing the file beats having it vanish from a folder the user knows has
+/// video in it.
+pub const VIDEO_EXTENSIONS: [&str; 9] = [
+    "mp4", "m4v", "mov", "webm", "mkv", "avi", "ogv", "mpg", "mpeg",
+];
+
 /// Directories never worth walking.
 ///
 /// Deliberately tiny. The obvious additions — `obj`, `bin`, `target`,
@@ -111,7 +124,7 @@ pub struct ThumbBatch {
 }
 
 /// Which lens (tab) a scanned file belongs to. Serializes as
-/// `"audio" | "texture" | "model" | "document"`.
+/// `"audio" | "texture" | "model" | "document" | "video"`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AssetKind {
@@ -119,6 +132,7 @@ pub enum AssetKind {
     Texture,
     Model,
     Document,
+    Video,
 }
 
 #[derive(Clone, Serialize)]

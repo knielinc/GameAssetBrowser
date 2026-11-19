@@ -4,8 +4,10 @@ import { useLibraryStore, type LibFile } from "./stores/libraryStore";
 /**
  * Idle thumbnail prefetch: warm thumbnails for files no grid has shown yet, so
  * switching to a tab (or scrolling into fresh rows) finds them already made
- * instead of paying the cost on first view. All four kinds, each through its
- * own existing pipeline:
+ * instead of paying the cost on first view. Four of the five kinds, each
+ * through its own existing pipeline (video is deliberately NOT prefetched: a
+ * poster grab holds a media-decoder session, and WebView2 caps those — idle
+ * backfill would compete with the clip the user is actually watching):
  *
  * - Textures + audio: Rust decodes, via `background` requests that APPEND
  *   behind the decode queue and drop nothing — a visible cell or a pinned

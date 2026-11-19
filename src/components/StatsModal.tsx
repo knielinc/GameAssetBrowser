@@ -1,5 +1,5 @@
 import { useEffect, useMemo, type ReactElement } from "react";
-import { AudioLines, Box, FileText, Image as ImageIcon, X } from "lucide-react";
+import { AudioLines, Box, FileText, Film, Image as ImageIcon, X } from "lucide-react";
 import { showInExplorer } from "../ipc/commands";
 import { basename, useLibraryStore, type LibFile } from "../stores/libraryStore";
 import { REAL_ASSET_KINDS, type AssetKind } from "../types";
@@ -13,6 +13,7 @@ const KIND_META: Record<AssetKind, { label: string; icon: typeof Box; hue: strin
   texture: { label: "2D", icon: ImageIcon, hue: "text-kind-texture" },
   model: { label: "3D", icon: Box, hue: "text-kind-model" },
   document: { label: "Docs", icon: FileText, hue: "text-kind-document" },
+  video: { label: "Video", icon: Film, hue: "text-kind-video" },
 };
 
 interface Agg {
@@ -47,6 +48,7 @@ function computeStats(files: readonly LibFile[], roots: readonly string[]): Stat
     texture: { count: 0, bytes: 0 },
     model: { count: 0, bytes: 0 },
     document: { count: 0, bytes: 0 },
+    video: { count: 0, bytes: 0 },
   };
   const rootAggs = new Map<string, Agg>(roots.map((r) => [r, { count: 0, bytes: 0 }]));
   // Trimmed roots longest-first so the most specific one wins the prefix test.

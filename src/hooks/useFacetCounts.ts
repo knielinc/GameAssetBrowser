@@ -224,7 +224,10 @@ export function useFacetCounts(
   // audio, dims/thumbs → texture). The popup only mounts for the active tab, so
   // an audio popup no longer rebuilds on texture batches, and vice versa.
   const durations = useLibraryStore((s) => s.durations);
-  const durationsVersion = useLibraryStore((s) => (kind === "audio" ? s.durationsVersion : 0));
+  // Video durations share the audio map (poster-frame grab, VideoCell).
+  const hasDurations = kind === "audio" || kind === "video";
+  const hasSize = kind === "model" || kind === "document" || kind === "video";
+  const durationsVersion = useLibraryStore((s) => (hasDurations ? s.durationsVersion : 0));
   const dims = useLibraryStore((s) => s.dims);
   const dimsVersion = useLibraryStore((s) => (kind === "texture" ? s.dimsVersion : 0));
   const audioMeta = useLibraryStore((s) => s.audioMeta);
@@ -246,13 +249,13 @@ export function useFacetCounts(
 
     // Same kind-gating as useVisibleFiles' facet gates.
     const extActive = extFilter.size > 0;
-    const durActive = kind === "audio" && rangeActive(flt.duration);
+    const durActive = hasDurations && rangeActive(flt.duration);
     const chanActive = kind === "texture" && flt.channels.size > 0;
     const matActive = kind === "texture" && flt.material && membership !== null;
     const resActive = kind === "texture" && rangeActive(flt.res);
     const sqActive = kind === "texture" && flt.square;
     const potActive = kind === "texture" && flt.pot;
-    const sizeActive = (kind === "model" || kind === "document") && rangeActive(flt.size);
+    const sizeActive = hasSize && rangeActive(flt.size);
     const modActive = rangeActive(flt.modified);
     const colorActive = kind === "texture" && flt.colors.size > 0;
     const achanActive = kind === "audio" && flt.audioChannels.size > 0;
@@ -352,7 +355,7 @@ export function useFacetCounts(
       if (g !== null) presentChans.add(g);
 
       // Measured BEFORE the query gate: domains cover the whole scope.
-      const d = kind === "audio" ? durations.get(f.id) : undefined;
+      const d = hasDurations ? durations.get(f.id) : undefined;
       const dm = kind === "texture" ? dims.get(f.id) : undefined;
       const edge = dm === undefined ? null : Math.max(dm[0], dm[1]);
       // Probe-derived bucket memberships, computed once per file and reused
@@ -369,7 +372,7 @@ export function useFacetCounts(
       if (rb !== null) presentRates.add(rb);
       if (d !== undefined) widen(durDomain, d);
       if (edge !== null) widen(resDomain, edge);
-      if (kind === "model" || kind === "document") widen(sizeDomain, f.size / MIB);
+      if (hasSize) widen(sizeDomain, f.size / MIB);
       // mtime 0/negative marks a stat error (see scanner.rs unix_seconds) —
       // one 1970 outlier would flatten the whole date axis.
       if (f.modified > 0) widen(modDomain, f.modified);
@@ -415,8 +418,7 @@ export function useFacetCounts(
         if (dm[0] === dm[1] && (mask | SQ) === FULL) sqCount++;
         if (isPot(dm[0]) && isPot(dm[1]) && (mask | POT) === FULL) potCount++;
       }
-      if ((kind === "model" || kind === "document") && (mask | SIZE) === FULL)
-        sizeValues.push(f.size / MIB);
+      if (hasSize && (mask | SIZE) === FULL) sizeValues.push(f.size / MIB);
       if (f.modified > 0 && (mask | MOD) === FULL) modValues.push(f.modified);
       if (favorites.has(f.path) && (mask | FAV) === FULL) favCount++;
       if ((mask | COL) === FULL) {
@@ -480,7 +482,7 @@ export function useFacetCounts(
     return {
       format,
       collections: collectionRows,
-      duration: kind !== "audio" ? null : histogram(durValues, true, asRangeDomain(durDomain)),
+      duration: !hasDurations ? null : histogram(durValues, true, asRangeDomain(durDomain)),
       channels,
       colors,
       audioChannels,
@@ -497,14 +499,11 @@ export function useFacetCounts(
               square: { count: sqCount, selected: flt.square },
               pot: { count: potCount, selected: flt.pot },
             },
-      size:
-        kind === "model" || kind === "document"
-          ? histogram(sizeValues, true, asRangeDomain(sizeDomain))
-          : null,
+      size: hasSize ? histogram(sizeValues, true, asRangeDomain(sizeDomain)) : null,
       favorite: { count: favCount, selected: flt.favorite },
       modified: histogram(modValues, false, asRangeDomain(modDomain)),
       visible,
       scoped,
     };
-  }, [kind, allFiles, folderScopes, hiddenFolders, nestedFolders, collMembers, favorites, collections, debouncedQuery, extFilter, filters, durations, durationsVersion, dims, dimsVersion, audioMeta, audioMetaVersion, thumbs, thumbsVersion, membership]);
+  }, [kind, hasDurations, hasSize, allFiles, folderScopes, hiddenFolders, nestedFolders, collMembers, favorites, collections, debouncedQuery, extFilter, filters, durations, durationsVersion, dims, dimsVersion, audioMeta, audioMetaVersion, thumbs, thumbsVersion, membership]);
 }

@@ -8,6 +8,7 @@ import TextureInspector from "./texture/TextureInspector";
 import SpriteArtInspector from "./texture/SpriteArtInspector";
 import { isSpriteArt } from "./layered/useLayeredDoc";
 import DocumentInspector from "./document/DocumentInspector";
+import VideoInspector from "./video/VideoInspector";
 import AudioInspector from "./audio/AudioInspector";
 import { docIsPsd } from "./document/doc";
 import type { PreviewState } from "./texture/PreviewControls";
@@ -96,6 +97,18 @@ export default function InspectorPanel({
           path={selectedFile?.path ?? null}
           ext={selectedFile?.ext ?? null}
           size={selectedFile?.size ?? null}
+          onClose={onClose}
+          onExpand={onExpand}
+          width={width}
+        />
+      );
+    case "video":
+      return (
+        <VideoInspector
+          path={selectedFile?.path ?? null}
+          ext={selectedFile?.ext ?? null}
+          size={selectedFile?.size ?? null}
+          modified={selectedFile?.modified ?? null}
           onClose={onClose}
           onExpand={onExpand}
           width={width}

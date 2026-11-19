@@ -205,7 +205,9 @@ export function useVisibleFiles(kind: AssetKind): LibFile[] {
   // scan. durations feed only the audio duration facet/sort; dims only texture
   // res/shape; audioMeta only the audio channel/rate facets.
   const durations = useLibraryStore((s) => s.durations);
-  const durationsVersion = useLibraryStore((s) => (kind === "audio" ? s.durationsVersion : 0));
+  // Video durations land in the same map (from the poster-frame grab).
+  const hasDurations = kind === "audio" || kind === "video";
+  const durationsVersion = useLibraryStore((s) => (hasDurations ? s.durationsVersion : 0));
   const dims = useLibraryStore((s) => s.dims);
   const dimsVersion = useLibraryStore((s) => (kind === "texture" ? s.dimsVersion : 0));
   const audioMeta = useLibraryStore((s) => s.audioMeta);
@@ -264,7 +266,7 @@ export function useVisibleFiles(kind: AssetKind): LibFile[] {
 
     // Facet gates hoisted out of the loop; each per-file check is O(1).
     const flt = filters;
-    const hasDur = kind === "audio" && rangeActive(flt.duration);
+    const hasDur = hasDurations && rangeActive(flt.duration);
     const hasChan = kind === "texture" && flt.channels.size > 0;
     const hasMat = kind === "texture" && flt.material && membership !== null;
     const hasRes = kind === "texture" && rangeActive(flt.res);
@@ -273,7 +275,8 @@ export function useVisibleFiles(kind: AssetKind): LibFile[] {
     const hasAChan = kind === "audio" && flt.audioChannels.size > 0;
     const hasRate = kind === "audio" && flt.sampleRates.size > 0;
     const hasFav = flt.favorite; // all kinds — membership is always "known"
-    const hasSize = (kind === "model" || kind === "document") && rangeActive(flt.size);
+    const hasSize =
+      (kind === "model" || kind === "document" || kind === "video") && rangeActive(flt.size);
     // Size is stored in MB; compare in bytes, converted once outside the loop.
     const sizeBytes: RangeFilter = {
       min: flt.size.min === null ? null : flt.size.min * MIB,
@@ -360,7 +363,7 @@ export function useVisibleFiles(kind: AssetKind): LibFile[] {
       files.sort((a, b) => dir * cmp(a, b));
     }
     return files;
-  }, [kind, allFiles, folderScopes, hiddenFolders, nestedFolders, collectionScopes, favorites, collections, recents, debouncedQuery, extFilter, sortField, sortDir, filters, durations, durationsVersion, dims, dimsVersion, audioMeta, audioMetaVersion, thumbs, thumbsVersion, membership]);
+  }, [kind, hasDurations, allFiles, folderScopes, hiddenFolders, nestedFolders, collectionScopes, favorites, collections, recents, debouncedQuery, extFilter, sortField, sortDir, filters, durations, durationsVersion, dims, dimsVersion, audioMeta, audioMetaVersion, thumbs, thumbsVersion, membership]);
 }
 
 /**

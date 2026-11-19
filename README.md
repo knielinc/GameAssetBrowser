@@ -1,7 +1,7 @@
 # Game Asset Browser
 
 A fast desktop browser for game asset libraries — **audio, 2D textures, 3D models,
-and documents in one place**, with instant preview and without opening a game engine. Built
+documents, and video in one place**, with instant preview and without opening a game engine. Built
 for big packs (Synty, ambientCG / freestylized, Megascans, HDRIs, Kenney, SFX libraries)
 where your file explorer gives up and the engine importer is too slow to browse.
 
@@ -9,8 +9,8 @@ where your file explorer gives up and the engine importer is too slow to browse.
   <img src="docs/textures.png" alt="Texture grid with material grouping and a live 3D material preview" width="920">
 </p>
 
-One library, four lenses. The sidebar folder tree, collections, search, and filters are
-shared; each tab (**Audio**, **2D**, **3D**, **Docs**) adds the preview and facets that make
+One library, five lenses. The sidebar folder tree, collections, search, and filters are
+shared; each tab (**Audio**, **2D**, **3D**, **Docs**, **Video**) adds the preview and facets that make
 sense for that kind, and an **All** tab shows every kind at once. Scanning streams in
 batches, decoding happens natively in Rust, and everything you filter or sort is derived
 in-memory — 20k+ file libraries stay smooth.
@@ -41,6 +41,10 @@ in-memory — 20k+ file libraries stay smooth.
 - **Persistent, portable‑aware settings** with import/export, and custom window chrome.
 - **About dialog** (settings menu) with the exact version, commit, and build date, plus the
   full third‑party attributions embedded in the app itself.
+- **Agent access (MCP)** — an opt‑in, token‑protected local MCP server so Claude Code,
+  Cursor, or any MCP client can search the library, select and preview files, play audio,
+  switch tabs, scope folders, and manage favorites and collections. Settings → Agent access
+  shows the ready‑to‑paste connection command.
 
 ### Audio
 <p align="center">
@@ -99,6 +103,14 @@ in-memory — 20k+ file libraries stay smooth.
 - A **reading theme** for prose — sepia paper or soft dark — chosen independently of the app
   theme, because a dark app with a light page is a perfectly normal way to work.
 
+### Video — turnarounds, VFX reference, captures
+- `mp4` `m4v` `mov` `webm` `mkv` `avi` `ogv` `mpg` play in‑app through the system media stack
+  (whatever codecs the OS webview decodes), served with HTTP range support so long captures
+  seek instantly.
+- Poster‑frame thumbnails in the grid, with the clip length and pixel size filled in as cells
+  come into view; a paused, loopable player in the inspector and a full transport fullscreen.
+- Facets for **duration** and **file size**; the list view gets Resolution and Length columns.
+
 ---
 
 ## Keyboard shortcuts
@@ -111,7 +123,7 @@ in-memory — 20k+ file libraries stay smooth.
 | Enter | Replay the current audio file |
 | L | Toggle loop |
 | F | Toggle favorite (the whole selection when the focused item is part of it) |
-| Ctrl + 1 … 5 | Switch to All / Audio / 2D / 3D / Docs |
+| Ctrl + 1 … 6 | Switch to All / Audio / 2D / 3D / Docs / Video |
 | Ctrl + A | Select all visible · Escape collapses a multi‑selection |
 | F11 | Toggle window fullscreen |
 

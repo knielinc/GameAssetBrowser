@@ -21,7 +21,14 @@ export interface FolderNode {
 
 // `all` tracks the whole-subtree total so the "All" tab's folder rows light up
 // on any content; the real-kind counts drive the per-lens dimming + breakdown.
-const emptyCounts = (): Record<AssetKind, number> => ({ all: 0, audio: 0, texture: 0, model: 0, document: 0 });
+const emptyCounts = (): Record<AssetKind, number> => ({
+  all: 0,
+  audio: 0,
+  texture: 0,
+  model: 0,
+  document: 0,
+  video: 0,
+});
 
 /** Natural, case-insensitive folder ordering ("Kick 2" before "Kick 10"). */
 const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
@@ -219,7 +226,7 @@ function TreeNode({
   // Self-hidden, or excluded because an ancestor is hidden. Either way the
   // content is out of the query, so present the row the same muted way.
   const effectiveHidden = hidden || ancestorHidden;
-  const breakdown = `${node.counts.audio} audio · ${node.counts.texture} 2D · ${node.counts.model} 3D · ${node.counts.document} documents`;
+  const breakdown = `${node.counts.audio} audio · ${node.counts.texture} 2D · ${node.counts.model} 3D · ${node.counts.document} documents · ${node.counts.video} video`;
 
   // Leading disclosure column, one fixed width at every depth so the identity
   // icons below it line up. A childless folder keeps the empty slot.

@@ -133,3 +133,29 @@ export function settingsExport(path: string, contents: string): Promise<void> {
 export function settingsImport(path: string): Promise<string> {
   return invoke<string>("settings_import", { path });
 }
+
+// ---- MCP server (Settings → Agent access) ----
+
+/** Start the loopback MCP listener on `port` (0 = ephemeral). Resolves to the
+ *  bound port; rejects when the port is in use. Replaces any running listener. */
+export function mcpStart(port: number, token: string): Promise<number> {
+  return invoke<number>("mcp_start", { port, token });
+}
+
+export function mcpStop(): Promise<void> {
+  return invoke<void>("mcp_stop");
+}
+
+export interface McpStatus {
+  running: boolean;
+  port: number | null;
+}
+
+export function mcpStatus(): Promise<McpStatus> {
+  return invoke<McpStatus>("mcp_status");
+}
+
+/** Answer one `mcp:request` event. `response` is `{ result }` or `{ error }`. */
+export function mcpRespond(id: number, response: unknown): Promise<void> {
+  return invoke<void>("mcp_respond", { id, response });
+}

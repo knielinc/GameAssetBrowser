@@ -7,6 +7,7 @@ mod explorer;
 mod index;
 mod jpeg;
 mod layered;
+mod mcp;
 mod metadata;
 mod modeltex;
 mod portable;
@@ -218,6 +219,16 @@ fn mime_for(path: &std::path::Path) -> &'static str {
         Some("fb2") => "application/x-fictionbook+xml",
         Some("fbz") => "application/x-zip-compressed-fb2",
         Some("cbz") => "application/vnd.comicbook+zip",
+        // Video over `video://`. These ones are NOT advisory: the <video>
+        // element sniffs less than <img> does, and WebView2 refuses to start
+        // decoding an mp4 served as octet-stream.
+        Some("mp4") | Some("m4v") => "video/mp4",
+        Some("mov") => "video/quicktime",
+        Some("webm") => "video/webm",
+        Some("mkv") => "video/x-matroska",
+        Some("avi") => "video/x-msvideo",
+        Some("ogv") => "video/ogg",
+        Some("mpg") | Some("mpeg") => "video/mpeg",
         _ => "application/octet-stream",
     }
 }
@@ -321,6 +332,7 @@ pub fn run() {
         .manage(dupes::DupeState::default())
         .manage(thumbs::ThumbState::default())
         .manage(thumbs::PreviewState::default())
+        .manage(mcp::McpState::default())
         // Thumbnails are served as files over their own scheme rather than as
         // bytes over IPC: WebView2 fetches them out-of-band on its own threads
         // and applies its own HTTP cache. 2000 cells x 256px RGBA over invoke
@@ -516,6 +528,25 @@ pub fn run() {
                 responder.respond(doc_response(&app, uri.path(), range.as_deref(), is_head));
             });
         })
+        // Video for the `<video>` element — the same scope-checked, Range-
+        // honoring responder as doc://, under its own scheme so a video URL is
+        // recognizable in logs and the MIME table above can be honest. Range is
+        // what makes a 2 GB capture seekable: the media stack asks for the moov
+        // atom and then only the GOPs around the playhead.
+        // http://video.localhost/C:/Pack/turnaround.mp4
+        .register_asynchronous_uri_scheme_protocol("video", |ctx, req, responder| {
+            let app = ctx.app_handle().clone();
+            let uri = req.uri().clone();
+            let is_head = req.method() == tauri::http::Method::HEAD;
+            let range = req
+                .headers()
+                .get("range")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
+            std::thread::spawn(move || {
+                responder.respond(doc_response(&app, uri.path(), range.as_deref(), is_head));
+            });
+        })
         .setup(move |app| {
             // The engine thread owns the (!Send) rodio OutputStream for the
             // app's whole lifetime; it only ever hears from us via `rx`.
@@ -575,6 +606,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             celsock::cel_socket,
+            mcp::mcp_start,
+            mcp::mcp_stop,
+            mcp::mcp_status,
+            mcp::mcp_respond,
             portable::settings_store_path,
             portable::settings_export,
             portable::settings_import,

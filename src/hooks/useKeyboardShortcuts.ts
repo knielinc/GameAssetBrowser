@@ -42,7 +42,7 @@ const AUTOPLAY_DEBOUNCE_MS = 60;
  *   Space      play/pause (audio, on any tab) · fullscreen preview (other kinds)
  *   Enter      replay · L loop
  *   F          toggle favorite (whole selection when the focused item is in it)
- *   Ctrl+1–5  switch tab (All / Audio / 2D / 3D / Docs)
+ *   Ctrl+1–6  switch tab (All / Audio / 2D / 3D / Docs / Video)
  *   Ctrl+A     select all visible · Escape collapse multi-selection
  */
 export function useKeyboardShortcuts(
@@ -74,7 +74,7 @@ export function useKeyboardShortcuts(
         }
       }
 
-      if (e.ctrlKey && ["Digit1", "Digit2", "Digit3", "Digit4", "Digit5"].includes(e.code)) {
+      if (e.ctrlKey && ["Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6"].includes(e.code)) {
         e.preventDefault();
         const next = ASSET_KINDS[Number(e.code.slice(-1)) - 1];
         if (next !== undefined) switchTab(next);

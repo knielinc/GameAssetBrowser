@@ -24,6 +24,7 @@ import DocViewControls from "./document/DocViewControls";
 import PdfLayoutControls from "./document/PdfLayoutControls";
 import ReadWidthControls from "./document/ReadWidthControls";
 import ReadThemeControls from "./document/ReadThemeControls";
+import VideoPreview from "./video/VideoPreview";
 
 export interface FullscreenPreviewProps {
   file: LibFile;
@@ -146,6 +147,7 @@ export default function FullscreenPreview({
   // Paged document viewers own ←/→ for page turns (and chain to onNavigate
   // themselves past the last/first page — see DocumentPreview's onPastEnd).
   const docPages = file.kind === "document" && (docIsPdf(file.ext) || docIsEbook(file.ext));
+  const isVideo = file.kind === "video";
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       // Audio: Space is play/pause here as everywhere else — the overlay is
@@ -156,6 +158,10 @@ export default function FullscreenPreview({
         usePlayerStore.getState().togglePlay();
         return;
       }
+      // Video: Space is the <video> element's own play/pause when it has
+      // focus; closing the overlay on it would stop the clip the user just
+      // asked to toggle. Esc still closes.
+      if (e.code === "Space" && isVideo) return;
       if (e.code === "Escape" || e.code === "Space") {
         e.preventDefault();
         e.stopPropagation();
@@ -163,11 +169,12 @@ export default function FullscreenPreview({
         return;
       }
       // ←/→ step to the previous/next visible file. Not on audio (arrows seek
-      // there, and the transport already has prev/next) and not on paged
-      // documents (the viewer pages; see above). Ignore when text is being
+      // there, and the transport already has prev/next), not on paged
+      // documents (the viewer pages; see above), and not on video (the native
+      // <video> controls seek with the arrows). Ignore when text is being
       // typed into the page-jump box.
       if (e.code === "ArrowRight" || e.code === "ArrowLeft") {
-        if (isAudio || docPages || onNavigate === undefined) return;
+        if (isAudio || docPages || isVideo || onNavigate === undefined) return;
         if (e.target instanceof HTMLElement && e.target.tagName === "INPUT") return;
         e.preventDefault();
         e.stopPropagation();
@@ -178,7 +185,7 @@ export default function FullscreenPreview({
     // also see this Space and immediately re-open what we just closed.
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose, onNavigate, isAudio, docPages]);
+  }, [onClose, onNavigate, isAudio, docPages, isVideo]);
 
   // top-10 starts the overlay below the 40px (h-10) TitleBar so its drag region
   // and the minimize/maximize/close controls stay reachable while an item is
@@ -202,7 +209,7 @@ export default function FullscreenPreview({
           )}
           {file.kind === "document" && docSupportsZoom(file.ext) && <DocViewControls />}
           <span className="text-[10px] text-dim">
-            {isAudio ? "Esc to close" : "Space or Esc to close"}
+            {isAudio || isVideo ? "Esc to close" : "Space or Esc to close"}
           </span>
           <button type="button" className="icon-btn" title="Close" onClick={onClose}>
             <X size={14} />
@@ -228,6 +235,10 @@ export default function FullscreenPreview({
             </div>
           ) : file.kind === "model" ? (
             <ModelViewport path={file.path} />
+          ) : isVideo ? (
+            <div className="h-full w-full overflow-hidden rounded-xl bg-stage shadow-e1">
+              <VideoPreview key={file.path} path={file.path} modified={file.modified} autoPlay loop={false} />
+            </div>
           ) : isAudio ? (
             <div className="flex h-full w-full flex-col items-center overflow-hidden rounded-xl bg-panel shadow-e1">
               <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-6">

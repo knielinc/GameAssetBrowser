@@ -42,6 +42,7 @@
   --color-kind-texture: #66c6dc;
   --color-kind-model: #ffb454;
   --color-kind-document: #b79cff;
+  --color-kind-video: #f08fb8;
   /* Favorites. NOT the model hue it used to borrow: that one is darkened in
      light themes to carry 4.5:1 as TEXT (the 3D tab label), which turns a star
      brown. A star is a status GLYPH, not text — it reads by hue first, so this

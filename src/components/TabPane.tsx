@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactElement } from "react";
 import clsx from "clsx";
 import { Loader2 } from "lucide-react";
 import { useVisibleFiles } from "../hooks/useVisibleFiles";
@@ -26,7 +26,9 @@ import MaterialCell from "./grid/MaterialCell";
 import ModelCell from "./grid/ModelCell";
 import AudioCell from "./grid/AudioCell";
 import DocumentCell from "./document/DocumentCell";
+import VideoCell from "./video/VideoCell";
 import InspectorPanel from "./InspectorPanel";
+import { previewBridge } from "../mcp/bridge";
 import type { PreviewState } from "./texture/PreviewControls";
 import FullscreenPreview from "./FullscreenPreview";
 import { groupTextures, type TextureItem } from "../material/classify";
@@ -174,6 +176,20 @@ export default function TabPane({ kind }: TabPaneProps): ReactElement {
     [visible, kind],
   );
   useKeyboardShortcuts(kind, visible, kind === "audio" ? undefined : onPreview, visibleKeys);
+  // Let the MCP `preview` / `close_preview` tools drive the overlay, which is
+  // component state here and reachable from nowhere else.
+  const previewOpenRef = useRef(false);
+  previewOpenRef.current = preview !== null;
+  useEffect(() => {
+    previewBridge.current = {
+      open: (f) => setPreview(f),
+      close: () => setPreview(null),
+      isOpen: () => previewOpenRef.current,
+    };
+    return () => {
+      previewBridge.current = null;
+    };
+  }, []);
   // Thumbnail sourcing splits by how each kind is produced: request_thumbs
   // decodes textures + audio (cover art / waveform) in Rust; models render in
   // the webview. Both hooks run for the "all" tab and each ignores files it
@@ -191,7 +207,8 @@ export default function TabPane({ kind }: TabPaneProps): ReactElement {
         return;
       }
       if (kind === "model") return onModelRange(start, end);
-      // texture + audio (document renders in-cell, so the range is a no-op there)
+      // texture + audio (document and video render in-cell, so the range is a
+      // no-op there)
       return onTextureRange(start, end);
     },
     [kind, onTextureRange, onModelRange],
@@ -490,6 +507,8 @@ export default function TabPane({ kind }: TabPaneProps): ReactElement {
           return <AudioCell file={f} selected={selected} focused={focused} />;
         case "document":
           return <DocumentCell file={f} selected={selected} focused={focused} />;
+        case "video":
+          return <VideoCell file={f} selected={selected} focused={focused} />;
         case "model":
           return <ModelCell file={f} selected={selected} focused={focused} />;
         default:

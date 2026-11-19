@@ -71,10 +71,15 @@ export default function StatusBar({ kind, visibleCount }: StatusBarProps): React
     selectedFile !== null ? useLibraryStore.getState().thumbs.get(selectedFile.id)?.info : undefined;
   // Keyed on the SELECTED file's kind, not the tab's, so a texture selected on
   // the mixed "all" tab still shows its resolution.
+  useLibraryStore((s) => s.dimsVersion);
+  const videoDims =
+    selectedFile?.kind === "video" ? useLibraryStore.getState().dims.get(selectedFile.id) : undefined;
   const resolution =
     selectedFile?.kind === "texture" && info != null && info.sourceWidth > 0
       ? `${info.sourceWidth.toLocaleString()} × ${info.sourceHeight.toLocaleString()}`
-      : null;
+      : videoDims !== undefined && videoDims[0] > 0
+        ? `${videoDims[0].toLocaleString()} × ${videoDims[1].toLocaleString()}`
+        : null;
 
   // Multi-selection readout: `N selected · total size`. The size sum is one
   // pass over allFiles, memoized on the Set's identity (every selection action

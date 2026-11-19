@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactElement } from "react";
 import clsx from "clsx";
 import { open } from "@tauri-apps/plugin-dialog";
-import { AudioLines, Box, FileSearch, FileText, Image as ImageIcon, LayoutGrid, Plus, X } from "lucide-react";
+import { AudioLines, Box, FileSearch, FileText, Film, Image as ImageIcon, LayoutGrid, Plus, X } from "lucide-react";
 import { REAL_ASSET_KINDS, EXTENSIONS, type AssetKind } from "../types";
 import { useExternalAppsStore } from "../stores/externalApps";
 import { useLibraryStore } from "../stores/libraryStore";
@@ -16,6 +16,7 @@ const KIND_LABEL: Record<AssetKind, string> = {
   texture: "2D",
   model: "3D",
   document: "Document",
+  video: "Video",
 };
 const KIND_ICON: Record<AssetKind, typeof AudioLines> = {
   all: LayoutGrid,
@@ -23,6 +24,7 @@ const KIND_ICON: Record<AssetKind, typeof AudioLines> = {
   texture: ImageIcon,
   model: Box,
   document: FileText,
+  video: Film,
 };
 
 /** Filename without directory or a trailing `.exe`/`.app` — the default app
@@ -151,6 +153,7 @@ export default function ExternalAppsModal({ onClose }: { onClose: () => void }):
                       a.kind === "texture" && "text-kind-texture",
                       a.kind === "model" && "text-kind-model",
                       a.kind === "document" && "text-kind-document",
+                      a.kind === "video" && "text-kind-video",
                     )}
                   >
                     <Icon size={11} />

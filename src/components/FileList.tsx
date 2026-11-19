@@ -74,6 +74,11 @@ function formatAudioMeta(
   return parts.join(" · ");
 }
 
+/** Video Format column: `1920×1080`; empty until the poster grab reported it. */
+function formatDims(dm: readonly [w: number, h: number] | undefined): string {
+  return dm === undefined || dm[0] === 0 ? "" : `${dm[0]}×${dm[1]}`;
+}
+
 export interface FileListProps {
   kind: AssetKind;
   files: LibFile[];
@@ -162,6 +167,12 @@ export default function FileList({ kind, files, items, onActivate }: FileListPro
   // "Open with…" targets for this kind (SettingsMenu → External apps…).
   const externalApps = useExternalAppsStore((s) => s.apps);
   const headers = headersFor(kind);
+  // Audio and video both carry the Format + Length columns. Format shows the
+  // audio probe's `44.1k · 16-bit · st` for audio and the pixel size for video.
+  const withDuration = kind === "audio" || kind === "video";
+  const dims = useLibraryStore((s) => s.dims);
+  useLibraryStore((s) => (kind === "video" ? s.dimsVersion : 0));
+  useLibraryStore((s) => (kind === "video" ? s.durationsVersion : 0));
 
   const virtualizer = useVirtualizer({
     count: rowCount,
@@ -300,7 +311,7 @@ export default function FileList({ kind, files, items, onActivate }: FileListPro
     <div className="flex min-h-0 flex-1 flex-col bg-list">
       {/* pr-[10px] mirrors the scrollbar width so header and rows align. */}
       <div className="shrink-0 pr-[10px] shadow-[inset_0_-1px_0_var(--color-bg)]">
-        <div className={clsx(rowGrid(kind === "audio"), "h-8")}>
+        <div className={clsx(rowGrid(withDuration), "h-8")}>
           {headers.map((h) => (
             <Fragment key={h.field}>
               {/* Format sits before Length but is display-only (no new sort
@@ -399,9 +410,13 @@ export default function FileList({ kind, files, items, onActivate }: FileListPro
                       modified={file!.modified}
                       durationSeconds={durations.get(file!.id)}
                       formatLabel={
-                        kind === "audio" ? formatAudioMeta(audioMeta.get(file!.id)) : undefined
+                        kind === "audio"
+                          ? formatAudioMeta(audioMeta.get(file!.id))
+                          : kind === "video"
+                            ? formatDims(dims.get(file!.id))
+                            : undefined
                       }
-                      showDuration={kind === "audio"}
+                      showDuration={withDuration}
                       starred={favorites.has(file!.path)}
                       onToggleStar={onToggleStar}
                       selected={selectedPaths.has(file!.path)}

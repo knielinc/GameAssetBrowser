@@ -50,6 +50,16 @@ const EXT_COLORS: Record<string, CSSProperties> = {
   ply: { color: "#e0a267", background: "rgba(224, 162, 103, 0.12)" },
   stl: { color: "#e0a267", background: "rgba(224, 162, 103, 0.12)" },
   blend: { color: "#d97a52", background: "rgba(217, 122, 82, 0.12)" },
+  // video — pinks, matching the kind hue
+  mp4: { color: "#f08fb8", background: "rgba(240, 143, 184, 0.12)" },
+  m4v: { color: "#f08fb8", background: "rgba(240, 143, 184, 0.12)" },
+  mov: { color: "#e07aa8", background: "rgba(224, 122, 168, 0.12)" },
+  webm: { color: "#e07aa8", background: "rgba(224, 122, 168, 0.12)" },
+  mkv: { color: "#d9699a", background: "rgba(217, 105, 154, 0.12)" },
+  avi: { color: "#d9699a", background: "rgba(217, 105, 154, 0.12)" },
+  ogv: { color: "#d9699a", background: "rgba(217, 105, 154, 0.12)" },
+  mpg: { color: "#d9699a", background: "rgba(217, 105, 154, 0.12)" },
+  mpeg: { color: "#d9699a", background: "rgba(217, 105, 154, 0.12)" },
 };
 
 const DEFAULT_EXT_COLOR: CSSProperties = {

@@ -44,9 +44,17 @@ cargo check            # from src-tauri/, for the Rust side
 - **Native decode, zero‑copy serve.** Audio plays on a dedicated Rust thread that owns the
   `rodio` output stream; textures, models, layered art, and documents are decoded in Rust
   and handed to the webview over custom URI schemes (`thumb://`, `tex://`, `model://`,
-  `preview://`, `cels://`, `doc://`) — thumbnails and raw RGBA never round‑trip as JSON.
-  On Windows these resolve as `http://<scheme>.localhost`; see `schemeBase` for the
-  per‑platform form.
+  `preview://`, `cels://`, `doc://`, `video://`) — thumbnails and raw RGBA never round‑trip
+  as JSON. On Windows these resolve as `http://<scheme>.localhost`; see `schemeBase` for
+  the per‑platform form. Video is the one kind Rust never decodes: `video://` is a
+  Range‑capable file server and the webview's own media stack plays the clip; the grid's
+  poster frame is grabbed from a `<video>` element (`src/components/video/videoThumb.ts`).
+- **MCP server for agents** (`src-tauri/src/mcp.rs`, Settings → Agent access). A minimal
+  Streamable‑HTTP JSON‑RPC listener on `127.0.0.1`, bearer‑token gated, off by default. Rust
+  is transport only: `tools/list` and `tools/call` are forwarded to the webview as
+  `mcp:request` events and answered through the `mcp_respond` command, because the library,
+  selection, filters and player all live in the frontend stores. The tool catalogue is
+  `src/mcp/server.ts`.
 - **One canvas for the whole grid.** Thumbnails upload into a WebGL2 texture array and draw
   as a single instanced call behind the cells, which stay ordinary DOM so selection, badges,
   and chrome keep working. Alignment is re‑measured from the DOM every frame, so the canvas
