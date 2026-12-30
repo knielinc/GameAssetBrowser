@@ -13,7 +13,8 @@ Prerequisites: **Node 20+** and **Rust (stable)**, plus your platform's Tauri to
 - **Linux** — `webkit2gtk-4.1` and the usual build deps, e.g. on Ubuntu:
   ```bash
   sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file \
-    libssl-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+    libssl-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf \
+    libasound2-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-tools
   ```
 
 Then:
@@ -23,6 +24,13 @@ npm install
 npm run tauri dev      # run the app with hot reload
 npm run tauri build    # produce a release build + installer for the current OS
 ```
+
+The Linux AppImage must include GStreamer plugins. WebKitGTK needs them even for
+video thumbnails in the All tab. An empty plugin directory can crash the renderer
+and leave the window black. On Arch, install `gst-plugins-base` and `gst-plugins-good`
+and set `GSTREAMER_HELPERS_DIR=/usr/lib/gstreamer-1.0` when building so linuxdeploy
+finds `gst-plugin-scanner`. Check a built image with
+`bash scripts/check-appimage-media.sh src-tauri/target/release/bundle/appimage/*.AppImage`.
 
 Tauri can't cross‑compile — build each OS on that OS (or in CI, one runner per target).
 On Windows, `npm run export` also drops a standalone, portable `GameAssetBrowser.exe` into

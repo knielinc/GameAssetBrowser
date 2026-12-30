@@ -152,6 +152,7 @@ jobs:
             libgtk-3-dev \
             libxdo-dev \
             libasound2-dev \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-tools \
             file wget curl
 
       # The AppImage bundler downloads its tooling (AppRun, linuxdeploy and the
@@ -301,6 +302,10 @@ jobs:
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
         with:
           args: ${{ matrix.args }}
+
+      - name: Verify bundled WebKit media plugins
+        if: matrix.platform == 'ubuntu-22.04'
+        run: bash scripts/check-appimage-media.sh src-tauri/target/release/bundle/appimage/*.AppImage
 
       # Tauri discards the sign command's output, so a signing failure surfaces
       # only as "failed to run powershell". sign.ps1 mirrors every run here.
