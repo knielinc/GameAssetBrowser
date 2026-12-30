@@ -195,7 +195,7 @@ async function imageOf(f: LibFile, large: boolean): Promise<{ data: string; mime
   });
 
   if (f.kind === "texture" && large) {
-    const url = `${schemeBase("preview")}/${encodeURI(f.path.replace(/\\/g, "/").replace(/^\//, ""))}?v=${f.modified}`;
+    const url = `${schemeBase("preview")}/${encodeURI(f.path.replace(/\\/g, "/").replace(/^\//, ""))}?v=${f.revision}`;
     const res = await fetch(url);
     if (!res.ok) throw new Error(`could not decode "${f.name}"`);
     const bmp = await createImageBitmap(await res.blob());
@@ -213,7 +213,7 @@ async function imageOf(f: LibFile, large: boolean): Promise<{ data: string; mime
 
   if (f.kind === "video") {
     const { renderVideoThumb, videoThumbKey } = await import("../components/video/videoThumb");
-    const t = await renderVideoThumb(videoThumbKey(f), f.path, f.modified);
+    const t = await renderVideoThumb(videoThumbKey(f), f.path, f.revision);
     if (t.url === null) throw new Error(`no frame could be decoded from "${f.name}"`);
     return fromDataUrl(t.url);
   }

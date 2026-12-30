@@ -68,19 +68,8 @@ impl Default for SpectrogramState {
 /// File identity (size + mtime) in the key so an overwritten file re-decodes —
 /// the waveform.rs idiom, minus the `bins` dimension (the shape is fixed).
 fn cache_key(path: &str) -> String {
-    match std::fs::metadata(path) {
-        Ok(meta) => {
-            let size = meta.len();
-            let mtime = meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_millis())
-                .unwrap_or(0);
-            format!("{size}:{mtime}:{path}")
-        }
-        Err(_) => path.to_string(),
-    }
+    let revision = crate::revision::for_path(std::path::Path::new(path));
+    format!("{revision}:{path}")
 }
 
 /// How a decode ended without producing an image.

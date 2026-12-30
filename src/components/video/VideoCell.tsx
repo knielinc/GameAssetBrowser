@@ -33,13 +33,13 @@ export default function VideoCell({ file, selected, focused }: VideoCellProps): 
   useEffect(() => {
     if (thumb !== null) return;
     let cancelled = false;
-    void renderVideoThumb(key, file.path, file.modified).then((t) => {
+    void renderVideoThumb(key, file.path, file.revision).then((t) => {
       if (!cancelled) setThumb(t);
     });
     return () => {
       cancelled = true;
     };
-  }, [key, file.path, file.modified, thumb]);
+  }, [key, file.path, file.revision, thumb]);
 
   // Forward what the grab learned into the shared probe maps. Re-runs on every
   // (re)mount with a cache hit too, so a rescan that swapped the maps (new ids)
@@ -65,12 +65,12 @@ export default function VideoCell({ file, selected, focused }: VideoCellProps): 
   useEffect(() => {
     const v = scrubRef.current;
     if (!scrub || v === null) return;
-    v.src = videoUrl(file.path, file.modified);
+    v.src = videoUrl(file.path, file.revision);
     return () => {
       v.removeAttribute("src");
       v.load();
     };
-  }, [scrub, file.path, file.modified]);
+  }, [scrub, file.path, file.revision]);
   const onScrubMove = (e: MouseEvent<HTMLDivElement>): void => {
     if (!canScrub || thumb === null) return;
     const r = e.currentTarget.getBoundingClientRect();

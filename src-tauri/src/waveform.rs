@@ -44,19 +44,8 @@ impl Default for WaveformState {
 /// never serves stale peaks. On metadata errors fall back to the plain path —
 /// worst case a single entry goes stale instead of the request failing.
 fn cache_key(path: &str, bins: u32) -> String {
-    match std::fs::metadata(path) {
-        Ok(meta) => {
-            let size = meta.len();
-            let mtime = meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_millis())
-                .unwrap_or(0);
-            format!("{bins}:{size}:{mtime}:{path}")
-        }
-        Err(_) => format!("{bins}:{path}"),
-    }
+    let revision = crate::revision::for_path(std::path::Path::new(path));
+    format!("{bins}:{revision}:{path}")
 }
 
 /// How a decode ended without producing peaks.

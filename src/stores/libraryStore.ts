@@ -1,3 +1,4 @@
+import { assetKey, thumbKeyFor } from "../thumbKey";
 import { create } from "zustand";
 import { open } from "@tauri-apps/plugin-dialog";
 import { filterDirs, startScan } from "../ipc/commands";
@@ -511,20 +512,20 @@ export const useLibraryStore = create<LibraryState>()((set) => ({
       //
       // Thumbs are keyed by per-scan id, so they can't be reused as-is — but a
       // re-scan usually leaves almost every file untouched. Re-key the old
-      // thumbnails by path+size+mtime and hand each unchanged file its cached
+      // thumbnails by path+revision and hand each unchanged file its cached
       // entry under the NEW id. Without this, every visible cell blanked and its
       // info badges (resolution / N?/MASK?/α) vanished and re-loaded on each
-      // rescan — the flicker. The thumb:// key is a hash of path+size+mtime, so
+      // rescan — the flicker. The thumb:// key is a hash of path+revision, so
       // it stays valid across the swap; a file that actually changed misses the
       // lookup and re-requests, which is correct.
       const prevByStamp = new Map<string, { key: string; info: ThumbInfo | null }>();
       for (const f of s.allFiles) {
         const t = s.thumbs.get(f.id);
-        if (t !== undefined) prevByStamp.set(`${f.path}|${f.size}|${f.modified}`, t);
+        if (t !== undefined) prevByStamp.set(assetKey(f), t);
       }
       const carried = new Map<number, { key: string; info: ThumbInfo | null }>();
       for (const f of p.files) {
-        const t = prevByStamp.get(`${f.path}|${f.size}|${f.modified}`);
+        const t = prevByStamp.get(assetKey(f));
         if (t !== undefined) carried.set(f.id, t);
       }
       const next = { roots: s.roots, allFiles: p.files };
@@ -596,6 +597,11 @@ export const useLibraryStore = create<LibraryState>()((set) => ({
     set((s) => {
       let dimsAdded = false;
       for (const [id, info, key] of entries) {
+        // An in-flight decode may finish after scan ids have been reused.
+        // Check both the path and revision before touching pixels OR dims.
+        const f = s.allFiles[id];
+        if (!f || (f.kind !== "texture" && f.kind !== "audio")) continue;
+        if (key !== thumbKeyFor(f, f.kind === "audio" ? "a" : "t")) continue;
         s.thumbs.set(id, { key, info });
         // Backfill dims for formats the header probe can't parse — the thumb
         // decode had to learn the real size anyway. The probe stays primary;
@@ -614,6 +620,8 @@ export const useLibraryStore = create<LibraryState>()((set) => ({
   setModelThumbs: (entries) =>
     set((s) => {
       for (const [id, key] of entries) {
+        const f = s.allFiles[id];
+        if (f?.kind !== "model" || key !== thumbKeyFor(f, "m")) continue;
         s.thumbs.set(id, { key, info: null });
       }
       return { thumbsVersion: s.thumbsVersion + 1 };

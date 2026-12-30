@@ -1,25 +1,25 @@
 //! Filesystem watcher — keeps the library live without manual rescans.
 //!
-//! After each completed scan every root is watched recursively (re-armed only
+//! Each scan starts with recursive watches on the roots (re-armed only
 //! when the root set changes). Raw `notify` events are filtered down to things
 //! that can actually change the file list — asset extensions plus directory
 //! create/remove/rename — and a burst of them debounces (~1.5 s of quiet,
 //! trailing edge) into ONE full rescan through the same internal path
 //! `start_scan` uses. A full rescan instead of incremental patching on
 //! purpose: file ids restart at 0 every generation, so surgical updates would
-//! need a whole second id-stability contract; the index fast path already
-//! makes a rescan cheap.
+//! need a whole second id-stability contract. The UI keeps the prior list
+//! visible until the fresh scan is complete.
 
 use std::path::Path;
 use std::time::Duration;
 
-use notify::event::ModifyKind;
+use notify::event::{AccessKind, AccessMode, CreateKind, ModifyKind, RemoveKind};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use parking_lot::Mutex;
 use tauri::{AppHandle, Manager};
 
 use crate::scanner;
-use crate::types::{AUDIO_EXTENSIONS, MODEL_EXTENSIONS, SKIP_DIRS, TEXTURE_EXTENSIONS};
+use crate::types::SKIP_DIRS;
 
 /// Quiet period a burst must hold before we rescan. A pack unzip or a DCC
 /// export touches thousands of files in seconds — one trailing rescan, not one
@@ -83,11 +83,12 @@ pub fn arm(app: &AppHandle, roots: &[String]) {
     // The handler runs on notify's internal thread — do nothing but filter and
     // poke the debouncer. Send failure means the app is tearing down.
     let handler = move |res: Result<Event, notify::Error>| {
-        if let Ok(ev) = res {
-            if relevant(&ev, &filter_roots) {
-                let _ = tx.send(());
-            }
+        match res {
+            Ok(ev) if !relevant(&ev, &filter_roots) => return,
+            Err(e) => eprintln!("[watch] {e}; rescanning"),
+            _ => {}
         }
+        let _ = tx.send(());
     };
     let mut watcher = match notify::recommended_watcher(handler) {
         Ok(w) => w,
@@ -130,10 +131,16 @@ fn debounce_loop(app: AppHandle, rx: crossbeam_channel::Receiver<()>) {
 
 /// Could this event change the scanned file list?
 fn relevant(ev: &Event, roots: &[String]) -> bool {
-    // Access (reads) fire constantly while thumbnailing/auditioning the very
-    // library we're watching — never a reason to rescan.
-    if matches!(ev.kind, EventKind::Access(_)) {
-        return false;
+    // Overflow notifications may carry no paths. Reads from our own
+    // decoders must stay silent, but a writer closing after a long export
+    // may be the last chance to replace an incomplete preview.
+    if ev.need_rescan() {
+        return true;
+    }
+    if let EventKind::Access(kind) = ev.kind {
+        if kind != AccessKind::Close(AccessMode::Write) {
+            return false;
+        }
     }
     ev.paths.iter().any(|p| relevant_path(ev, p, roots))
 }
@@ -142,28 +149,20 @@ fn relevant_path(ev: &Event, p: &Path, roots: &[String]) -> bool {
     if in_skipped_subtree(p, roots) {
         return false;
     }
-    // Directory structure changes always warrant a rescan — a renamed pack
-    // folder moves hundreds of assets at once. For removes/rename-sources the
-    // inode is gone so `is_dir()` can't answer; "no extension" is the best
-    // remaining signal (a removed dir with a dotted name slips through — the
-    // cost is a missed auto-refresh, not corruption).
+    // A deleted folder may have a suffix and no longer pass is_dir().
     if matches!(
         ev.kind,
+        EventKind::Create(CreateKind::Folder) | EventKind::Remove(RemoveKind::Folder)
+    ) || (matches!(
+        ev.kind,
         EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
-    ) && (p.is_dir() || p.extension().is_none())
+    ) && (p.is_dir() || p.extension().is_none()))
     {
         return true;
     }
-    match p.extension().and_then(|e| e.to_str()) {
-        Some(ext) => {
-            let e = ext.to_ascii_lowercase();
-            let e = e.as_str();
-            AUDIO_EXTENSIONS.contains(&e)
-                || TEXTURE_EXTENSIONS.contains(&e)
-                || MODEL_EXTENSIONS.contains(&e)
-        }
-        None => false,
-    }
+    // Use the scanner's classification for every kind, including both
+    // endpoints of editor save-by-rename events.
+    scanner::classify(p).is_some()
 }
 
 /// Mirror of the scanner's `is_skipped_dir` pruning: churn inside `.git`,
@@ -205,4 +204,53 @@ fn in_skipped_subtree(p: &Path, roots: &[String]) -> bool {
         }
     }
     covered // pruned by every covering root (false when none cover)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use notify::event::{Flag, RenameMode};
+
+    fn matches(kind: EventKind, name: &str) -> bool {
+        let event = Event::new(kind).add_path(Path::new("pack").join(name));
+        relevant(&event, &["pack".into()])
+    }
+
+    #[test]
+    fn all_scanned_kinds_trigger_on_write_and_replace() {
+        for name in [
+            "a.WAV", "a.PNG", "a.glb", "a.MD", "a.epub", "a.MOV", "a.webm",
+        ] {
+            assert!(matches(EventKind::Modify(ModifyKind::Any), name));
+            assert!(matches(
+                EventKind::Access(AccessKind::Close(AccessMode::Write)),
+                name
+            ));
+            assert!(matches(EventKind::Remove(RemoveKind::Any), name));
+            assert!(matches(
+                EventKind::Modify(ModifyKind::Name(RenameMode::To)),
+                name
+            ));
+        }
+        let replace = Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Both)))
+            .add_path("pack/write.tmp".into())
+            .add_path("pack/design.pdf".into());
+        assert!(relevant(&replace, &["pack".into()]));
+    }
+
+    #[test]
+    fn overflow_and_folder_removal_rescan_but_reads_and_skipped_files_do_not() {
+        assert!(relevant(
+            &Event::new(EventKind::Other).set_flag(Flag::Rescan),
+            &[]
+        ));
+        assert!(matches(EventKind::Remove(RemoveKind::Folder), "pack.v1"));
+        assert!(!matches(
+            EventKind::Access(AccessKind::Close(AccessMode::Read)),
+            "clip.mov"
+        ));
+        for ignored in [".git/a.txt", "node_modules/a.mp4", "a.tmp", "README.png"] {
+            assert!(!matches(EventKind::Modify(ModifyKind::Any), ignored));
+        }
+    }
 }

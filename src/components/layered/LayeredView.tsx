@@ -78,9 +78,9 @@ export default function LayeredView({ path, ext }: { path: string; ext: string }
   // and the <img> hides itself.
   const placeholder = useLibraryStore(
     useCallback(
-      (s: { allFiles: { path: string; size: number; modified: number }[] }) => {
+      (s: { allFiles: { path: string; revision: string }[] }) => {
         const f = s.allFiles.find((x) => x.path === path);
-        return f === undefined ? null : thumbUrl(thumbKeyFor(f.path, f.size, f.modified));
+        return f === undefined ? null : thumbUrl(thumbKeyFor(f));
       },
       [path],
     ),

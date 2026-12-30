@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactElement } from "react";
+import { assetKey } from "../thumbKey";
 import clsx from "clsx";
 import { Loader2 } from "lucide-react";
 import { useVisibleFiles } from "../hooks/useVisibleFiles";
@@ -95,13 +96,23 @@ export default function TabPane({ kind }: TabPaneProps): ReactElement {
     }
   }, [kind, visible]);
 
-  const [preview, setPreview] = useState<LibFile | null>(null);
+  // Keep only the path. A buffered scan can replace the file's revision and
+  // id (or remove it) while fullscreen is open, even on a filtered-out file.
+  const [previewPath, setPreviewPath] = useState<string | null>(null);
+  const allFiles = useLibraryStore((s) => s.allFiles);
+  const preview = useMemo(
+    () => previewPath === null ? null : allFiles.find((f) => f.path === previewPath) ?? null,
+    [allFiles, previewPath],
+  );
+  useEffect(() => {
+    if (preview === null) setPreviewPath(null);
+  }, [preview]);
   // Recents: opening a fullscreen texture/model preview is this pane's
   // "used it" moment — the counterpart of playerStore's load-and-play choke
   // point. The store throttles repeats (60 s per path).
   useEffect(() => {
-    if (preview !== null) useFavoritesStore.getState().recordRecent(preview.path);
-  }, [preview]);
+    if (previewPath !== null) useFavoritesStore.getState().recordRecent(previewPath);
+  }, [previewPath]);
   // The shortcut hook resolves Space against the FLAT file list, but in the
   // grouped view the selection is keyed by the grouped item — a material's key
   // is no file path, and its index is a grouped index. Re-resolve here, where
@@ -114,15 +125,15 @@ export default function TabPane({ kind }: TabPaneProps): ReactElement {
         const it =
           grouped.find((i) => i.key === t.selectedPath) ?? grouped[t.selectedIndex] ?? grouped[0];
         if (it !== undefined) {
-          setPreview(
+          setPreviewPath(
             it.kind === "material"
-              ? (it.material.channels.get("baseColor") ?? it.material.members[0]!).file
-              : it.file,
+              ? (it.material.channels.get("baseColor") ?? it.material.members[0]!).file.path
+              : it.file.path,
           );
           return;
         }
       }
-      setPreview(f);
+      setPreviewPath(f.path);
     },
     [grouped, kind],
   );
@@ -161,16 +172,16 @@ export default function TabPane({ kind }: TabPaneProps): ReactElement {
   // closing the overlay lands where you navigated to.
   const navigatePreview = useCallback(
     (dir: 1 | -1) => {
-      setPreview((cur) => {
+      setPreviewPath((cur) => {
         if (cur === null) return cur;
-        const idx = visible.findIndex((f) => f.path === cur.path);
+        const idx = visible.findIndex((f) => f.path === cur);
         if (idx < 0) return cur;
         const nextIdx = idx + dir;
         const next = visible[nextIdx];
         if (next === undefined) return cur;
         useLibraryStore.getState().select(kind, nextIdx, next.path);
         scrollToIndexRef.current?.(nextIdx);
-        return next;
+        return next.path;
       });
     },
     [visible, kind],
@@ -182,8 +193,8 @@ export default function TabPane({ kind }: TabPaneProps): ReactElement {
   previewOpenRef.current = preview !== null;
   useEffect(() => {
     previewBridge.current = {
-      open: (f) => setPreview(f),
-      close: () => setPreview(null),
+      open: (f) => setPreviewPath(f.path),
+      close: () => setPreviewPath(null),
       isOpen: () => previewOpenRef.current,
     };
     return () => {
@@ -508,7 +519,7 @@ export default function TabPane({ kind }: TabPaneProps): ReactElement {
         case "document":
           return <DocumentCell file={f} selected={selected} focused={focused} />;
         case "video":
-          return <VideoCell file={f} selected={selected} focused={focused} />;
+          return <VideoCell key={assetKey(f)} file={f} selected={selected} focused={focused} />;
         case "model":
           return <ModelCell file={f} selected={selected} focused={focused} />;
         default:
@@ -604,7 +615,7 @@ export default function TabPane({ kind }: TabPaneProps): ReactElement {
           preview3d={preview3d}
           onPreviewChange={patchPreview}
           onNavigate={navigatePreview}
-          onClose={() => setPreview(null)}
+          onClose={() => setPreviewPath(null)}
         />
       )}
       {menu !== null && (

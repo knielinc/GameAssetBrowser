@@ -123,6 +123,7 @@ export const CM_HEURISTIC_MIN = 50;
 
 export interface ModelViewportProps {
   path: string | null;
+  revision: string | undefined;
   onStats?: (stats: ModelStats | null) => void;
   /** Surfaced so the inspector can offer the manual atlas picker. */
   onRescue?: (r: RescueResult | null) => void;
@@ -136,7 +137,7 @@ export interface ModelViewportProps {
  * reconciler and be the largest abstraction in a codebase that hand-rolls its
  * own waveform loop and derives its own folder tree.
  */
-export default function ModelViewport({ path, onStats, onRescue }: ModelViewportProps): ReactElement {
+export default function ModelViewport({ path, revision, onStats, onRescue }: ModelViewportProps): ReactElement {
   // Re-run the load when the user picks a different atlas for this pack.
   const atlasChoice = useAtlasStore((s) => (path === null ? undefined : s.overrides[packDirOf(path).toLowerCase()]));
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -530,7 +531,7 @@ export default function ModelViewport({ path, onStats, onRescue }: ModelViewport
     setAnimTime(0);
     onStats?.(null);
     setError(null);
-    if (path === null) {
+    if (path === null || revision === undefined) {
       modelBoxRef.current = null;
       setModelGen((g) => g + 1);
       dirtyRef.current = true;
@@ -538,7 +539,7 @@ export default function ModelViewport({ path, onStats, onRescue }: ModelViewport
     }
 
     setLoading(true);
-    void loadModel(path)
+    void loadModel(path, revision)
       .then(async ({ root, animations }) => {
         if (cancelled) {
           disposeModel(root);
@@ -617,7 +618,7 @@ export default function ModelViewport({ path, onStats, onRescue }: ModelViewport
       cancelled = true;
     };
     // atlasChoice: re-load so a manual atlas pick takes effect immediately.
-  }, [path, onStats, onRescue, atlasChoice]);
+  }, [path, revision, onStats, onRescue, atlasChoice]);
 
   const activeClip = clips.length > 0 ? clips[Math.min(clipIndex, clips.length - 1)] : null;
   const clipDur = activeClip !== null && activeClip.duration > 0 ? activeClip.duration : 1;

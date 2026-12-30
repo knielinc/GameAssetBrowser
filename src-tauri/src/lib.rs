@@ -12,6 +12,7 @@ mod metadata;
 mod modeltex;
 mod portable;
 mod raw;
+mod revision;
 mod scanner;
 mod spectrogram;
 mod svg;
@@ -135,6 +136,7 @@ fn doc_response(
             .status(200)
             .header("Content-Type", mime)
             .header("Content-Length", total.to_string())
+            .header("Cache-Control", "no-store")
             .header("Accept-Ranges", "bytes")
             .header("Access-Control-Allow-Origin", "*")
             .header("Access-Control-Expose-Headers", expose)
@@ -158,6 +160,7 @@ fn doc_response(
             .header("Content-Type", mime)
             .header("Content-Range", format!("bytes {start}-{end}/{total}"))
             .header("Content-Length", len.to_string())
+            .header("Cache-Control", "no-store")
             .header("Accept-Ranges", "bytes")
             .header("Access-Control-Allow-Origin", "*")
             .header("Access-Control-Expose-Headers", expose)
@@ -172,6 +175,7 @@ fn doc_response(
         .status(200)
         .header("Content-Type", mime)
         .header("Content-Length", total.to_string())
+        .header("Cache-Control", "no-store")
         .header("Accept-Ranges", "bytes")
         .header("Access-Control-Allow-Origin", "*")
         .header("Access-Control-Expose-Headers", expose)
@@ -408,7 +412,12 @@ pub fn run() {
             let app = ctx.app_handle().clone();
             let uri = req.uri().clone();
             std::thread::spawn(move || {
+                // Layered readers expect a native absolute path, including
+                // the leading slash on Unix. They enforce the root scope.
+                #[cfg(windows)]
                 let path = percent_decode(uri.path().trim_start_matches('/'));
+                #[cfg(not(windows))]
+                let path = percent_decode(uri.path());
                 let query = uri.query().unwrap_or("");
                 let merged = query.contains("what=merged");
                 // `max=<px>` caps the longest edge of the flattened image. The
@@ -430,6 +439,7 @@ pub fn run() {
                 let resp = match bytes {
                     Some((b, mime)) => tauri::http::Response::builder()
                         .header("Content-Type", mime)
+                        .header("Cache-Control", "no-store")
                         .header("Access-Control-Allow-Origin", "*")
                         .body(b),
                     None => tauri::http::Response::builder()
@@ -460,9 +470,9 @@ pub fn run() {
                     Some(bytes) => tauri::http::Response::builder()
                         .header("Content-Type", "image/png")
                         // Immutable is only honest because the frontend stamps
-                        // the URL with the file's mtime (`?v=`, previewUrl) —
+                        // the URL with the file's revision (`?v=`, previewUrl) —
                         // a changed file gets a new URL; this one's bytes are
-                        // stable. The Rust cache re-keys on mtime regardless.
+                        // stable. The Rust cache re-checks the revision too.
                         .header("Cache-Control", "public, max-age=31536000, immutable")
                         .header("Access-Control-Allow-Origin", "*")
                         .body(bytes),
@@ -497,6 +507,7 @@ pub fn run() {
                 let resp = match model_bytes(&app, uri.path()) {
                     Some((bytes, mime)) => tauri::http::Response::builder()
                         .header("Content-Type", mime)
+                        .header("Cache-Control", "no-store")
                         .header("Access-Control-Allow-Origin", "*")
                         .body(bytes),
                     None => tauri::http::Response::builder()
@@ -601,7 +612,9 @@ pub fn run() {
             if let Some(dir) = webview_dir {
                 window = window.data_directory(dir);
             }
-            window.build()?;
+            let _main = window.build()?;
+            #[cfg(target_os = "linux")]
+            repaint_on_restore(&_main.gtk_window()?);
 
             Ok(())
         })
@@ -648,4 +661,33 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+/// A restored window can have exactly the same dimensions and DOM as before
+/// minimizing. Invalidate the whole GTK surface, including its WebKit child,
+/// on the resumed frame clock. Wayland may only report activation, without
+/// an ICONIFIED transition. Neither path reloads the page or resets playback.
+#[cfg(target_os = "linux")]
+fn repaint_on_restore(window: &gtk::ApplicationWindow) {
+    use gtk::{gdk::WindowState, glib, prelude::*};
+
+    fn repaint(window: &gtk::ApplicationWindow) {
+        window.add_tick_callback(|window, _| {
+            window.queue_draw();
+            glib::ControlFlow::Break
+        });
+    }
+
+    window.connect_window_state_event(|window, event| {
+        if event.changed_mask().contains(WindowState::ICONIFIED)
+            && !event.new_window_state().contains(WindowState::ICONIFIED)
+        {
+            repaint(window);
+        }
+        glib::Propagation::Proceed
+    });
+    window.connect_focus_in_event(|window, _| {
+        repaint(window);
+        glib::Propagation::Proceed
+    });
 }

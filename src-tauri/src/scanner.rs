@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::time::{Instant, UNIX_EPOCH};
+use std::time::Instant;
 
 use tauri::{AppHandle, Emitter, Manager};
 use walkdir::WalkDir;
@@ -220,9 +220,13 @@ fn finish_scan(app: &AppHandle, gen: u32, roots: &[String]) {
 fn scan_worker(app: AppHandle, roots: Vec<String>, gen: u32) {
     // Fast path: a persisted index for exactly these roots streams instantly;
     // the real walk then runs behind it and corrects only if the disk changed.
-    if let Some(stored) = index::load_matching(&app, &roots) {
-        serve_index_then_verify(&app, &roots, gen, stored);
-        return;
+    // Only bootstrap from the index. A live rescan already has the old list
+    // on screen; replaying it would briefly restore stale ids and probe twice.
+    if gen == 1 {
+        if let Some(stored) = index::load_matching(&app, &roots) {
+            serve_index_then_verify(&app, &roots, gen, stored);
+            return;
+        }
     }
 
     // Cold path: walk the disk, streaming batches as they fill.
@@ -244,7 +248,7 @@ fn serve_index_then_verify(
     app: &AppHandle,
     roots: &[String],
     gen: u32,
-    stored: Vec<(String, u64, i64)>,
+    stored: Vec<index::IndexedFile>,
 ) {
     let started = Instant::now();
     let served = entries_from_index(stored);
@@ -284,15 +288,15 @@ fn serve_index_then_verify(
     finish_scan(app, new_gen, roots);
 }
 
-/// Rebuild `FileEntry`s from stored `(path, size, mtime)` tuples. Kind and ext
+/// Rebuild `FileEntry`s from stored index tuples. Kind and ext
 /// are re-derived from the extension exactly as the walker does — `classify`
 /// stays the single source of truth — so a file the current build would no
 /// longer list (say a new doc-image marker) drops out here too, and the
 /// fingerprint comparison then flags the difference. Ids restart at 0, as
 /// every generation's do.
-fn entries_from_index(stored: Vec<(String, u64, i64)>) -> Vec<FileEntry> {
+fn entries_from_index(stored: Vec<index::IndexedFile>) -> Vec<FileEntry> {
     let mut files: Vec<FileEntry> = Vec::with_capacity(stored.len());
-    for (path, size, modified) in stored {
+    for (path, size, modified, revision) in stored {
         let p = Path::new(&path);
         let Some((ext, kind)) = classify(p) else {
             continue;
@@ -309,6 +313,7 @@ fn entries_from_index(stored: Vec<(String, u64, i64)>) -> Vec<FileEntry> {
             kind,
             size,
             modified,
+            revision,
         });
     }
     files
@@ -330,7 +335,7 @@ fn walk_roots(
     // Paths already listed, so a file reachable from two OVERLAPPING roots
     // (e.g. `Documents` and `Documents\git\3d-test`) is listed once. Without
     // this it appears twice, and since selection is keyed by path, clicking one
-    // copy highlights both. Normalized (lowercase + backslashes) — the same
+    // copy highlights both. Case-fold only on Windows — the same
     // file is byte-identical across roots, so no canonicalize syscall needed.
     let mut seen: HashSet<String> = HashSet::new();
 
@@ -368,15 +373,22 @@ fn walk_roots(
                 continue;
             };
             let path = entry.path().to_string_lossy().into_owned();
-            if !seen.insert(path.to_lowercase().replace('/', "\\")) {
+            #[cfg(windows)]
+            let identity = path.to_lowercase().replace('/', "\\");
+            #[cfg(not(windows))]
+            let identity = path.clone();
+            if !seen.insert(identity) {
                 continue; // already emitted via an overlapping root
             }
             // walkdir already has this metadata on Windows — no extra stat.
-            let (size, modified) = match entry.metadata() {
-                Ok(md) => (md.len(), unix_seconds(&md)),
+            let (size, modified, revision) = match entry.metadata() {
+                Ok(md) => {
+                    let (modified, revision) = crate::revision::from_metadata(&md);
+                    (md.len(), modified, revision)
+                }
                 Err(e) => {
                     eprintln!("[scan] metadata error for {}: {e}", entry.path().display());
-                    (0, 0)
+                    (0, 0, String::new())
                 }
             };
 
@@ -388,6 +400,7 @@ fn walk_roots(
                 kind,
                 size,
                 modified,
+                revision,
             });
 
             if stream && files.len() - streamed >= BATCH_SIZE {
@@ -501,7 +514,7 @@ fn spawn_probes(app: &AppHandle, gen: u32, files: &[FileEntry]) {
 /// Lower-cased extension + which tab it belongs to, or `None` if the file is
 /// not an asset we handle. One classification for one walk — the scanner never
 /// walks the tree per kind.
-fn classify(path: &Path) -> Option<(String, AssetKind)> {
+pub(crate) fn classify(path: &Path) -> Option<(String, AssetKind)> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     let e = ext.as_str();
     let kind = if AUDIO_EXTENSIONS.contains(&e) {
@@ -568,12 +581,20 @@ fn is_skipped_dir(entry: &walkdir::DirEntry) -> bool {
     name.starts_with('.') || SKIP_DIRS.iter().any(|s| name.eq_ignore_ascii_case(s))
 }
 
-fn unix_seconds(md: &std::fs::Metadata) -> i64 {
-    match md.modified() {
-        Ok(t) => match t.duration_since(UNIX_EPOCH) {
-            Ok(d) => d.as_secs() as i64,
-            Err(e) => -(e.duration().as_secs() as i64),
-        },
-        Err(_) => 0,
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verification_detects_same_size_same_second_edits_and_ignores_reordering() {
+        let mut entries = entries_from_index(vec![
+            ("sprite.bmp".into(), 12, 1700000000, "12-1700000000123456789-42".into()),
+            ("notes.md".into(), 9, 45, "9-45000000000-43".into()),
+        ]);
+        let original = index::fingerprint(&entries);
+        entries.reverse();
+        assert_eq!(original, index::fingerprint(&entries));
+        entries[1].revision = "12-1700000000123456790-42".into();
+        assert_ne!(original, index::fingerprint(&entries));
     }
 }

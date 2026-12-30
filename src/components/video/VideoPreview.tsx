@@ -8,9 +8,9 @@ import { videoUrl } from "./video";
 
 export interface VideoPreviewProps {
   path: string;
-  /** File mtime, stamped into the URL so a re-encoded clip is not served from
+  /** File revision, stamped into the URL so a re-encoded clip is not served from
    *  the media cache. */
-  modified: number;
+  revision: string;
   /** Start playing on mount (the fullscreen overlay); the drawer stays paused
    *  so selecting through a folder doesn't start a dozen clips. */
   autoPlay?: boolean;
@@ -53,7 +53,7 @@ function frameBlob(v: HTMLVideoElement): Promise<Blob | null> {
  */
 export default function VideoPreview({
   path,
-  modified,
+  revision,
   autoPlay = false,
   loop = true,
   onMeta,
@@ -80,13 +80,13 @@ export default function VideoPreview({
   useEffect(() => {
     const v = ref.current;
     if (v === null) return;
-    v.src = videoUrl(path, modified);
+    v.src = videoUrl(path, revision);
     return () => {
       v.pause();
       v.removeAttribute("src");
       v.load();
     };
-  }, [path, modified]);
+  }, [path, revision]);
 
   // playbackRate resets to 1 on every load(); re-apply the chosen speed.
   useEffect(() => {

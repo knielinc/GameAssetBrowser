@@ -4,7 +4,7 @@ import { basename } from "../../stores/libraryStore";
 
 /**
  * Grid thumbnails for documents, rendered in the webview and cached by
- * path+size+mtime (see docThumbKey) — so a rescan that picks up a modified
+ * path+revision (see docThumbKey) — so a rescan that picks up a modified
  * file re-renders its thumbnail instead of serving the stale one forever.
  * PDF → its first page (via the pdf_range IPC transport, so a 500 MB file only
  * reads the pages it needs). PSD → the baked composite (ag-psd, layer pixels
@@ -20,9 +20,7 @@ export const docThumbCache = cache;
 
 /** Cache key: same stamp discipline as the Rust thumbnail keys — a file that
  *  changes on disk (new size/mtime after a rescan) misses and re-renders. */
-export function docThumbKey(f: { path: string; size: number; modified: number }): string {
-  return `${f.path}|${f.size}|${f.modified}`;
-}
+export { assetKey as docThumbKey } from "../../thumbKey";
 
 const MAX = 3;
 let active = 0;

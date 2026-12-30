@@ -23,6 +23,7 @@ function f(path: string): LibFile {
     kind: "texture",
     size: 1024,
     modified: 0,
+    revision: "0",
     nameLower: name.toLowerCase(),
   };
 }

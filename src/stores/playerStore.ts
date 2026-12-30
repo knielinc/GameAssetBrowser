@@ -51,6 +51,7 @@ export interface Spectrogram {
 
 export interface PlayerState {
   currentPath: string | null;
+  currentRevision: string | null;
   playing: boolean;
   /** Seconds; 0 = not yet known. */
   duration: number;
@@ -72,9 +73,7 @@ export interface PlayerState {
   viz: "wave" | "spec";
   /** Interleaved [min0, max0, min1, max1, ...] peaks for the current track. */
   peaks: Float32Array | null;
-  /** Last spectrogram received. May lag `currentPath` — consumers must check
-   *  `spectrogram.path === currentPath` (kept stale-but-guarded rather than
-   *  nulled on track change, so toggling back to a cached track is instant). */
+  /** Last spectrogram received for the loaded track. */
   spectrogram: Spectrogram | null;
 
   setVolume: (volume: number) => void;
@@ -89,6 +88,7 @@ export interface PlayerState {
 
 export const usePlayerStore = create<PlayerState>()((set, get) => ({
   currentPath: null,
+  currentRevision: null,
   playing: false,
   duration: 0,
   volume: 0.8,
@@ -255,13 +255,27 @@ export function loadAndSelect(file: LibFile, index: number, debounceMs = 0, forc
   // so nulling them here would strand the flat fallback bar — and Enter is
   // the explicit replay gesture. Any pending debounced load is for this same
   // path, so letting it fire is correct.
-  if (usePlayerStore.getState().currentPath === file.path) return;
+  const player = usePlayerStore.getState();
+  if (player.currentPath === file.path && player.currentRevision === file.revision) return;
+  loadTrack(file, forcePlay || player.autoplay, debounceMs);
+}
 
-  const autoplay = forcePlay || usePlayerStore.getState().autoplay;
+/** Reopen a replaced source without changing selection or starting a paused
+ *  track. A rescan of unrelated files must leave playback untouched. */
+export function refreshLoadedTrack(): void {
+  const { currentPath, currentRevision, playing } = usePlayerStore.getState();
+  if (currentPath === null) return;
+  const file = useLibraryStore.getState().allFiles.find((f) => f.path === currentPath);
+  if (file?.kind === "audio" && file.revision !== currentRevision) loadTrack(file, playing, 0);
+}
+
+function loadTrack(file: LibFile, autoplay: boolean, debounceMs: number): void {
   usePlayerStore.setState({
     currentPath: file.path,
+    currentRevision: file.revision,
     peaks: null,
-    duration: lib.durations.get(file.id) ?? 0,
+    spectrogram: null,
+    duration: useLibraryStore.getState().durations.get(file.id) ?? 0,
     playing: autoplay,
   });
   positionRef.seconds = 0;

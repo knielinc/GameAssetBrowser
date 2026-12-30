@@ -13,7 +13,7 @@ import { useLibraryStore, type LibFile } from "./stores/libraryStore";
  *   to discard backfill wholesale. Discards need no bookkeeping: each round
  *   re-derives "still undone" from the store (bounded by MAX_ATTEMPTS so an
  *   undecodable file can't retry forever).
- * - Documents: `renderDocThumb` is stamp-cached (path+size+mtime) and idempotent, so calling it
+ * - Documents: `renderDocThumb` is stamp-cached (path+revision) and idempotent, so calling it
  *   ahead of the Docs tab IS the prefetch; the cell reads the cache on mount.
  *   One at a time — it renders on the main thread and shares docThumb's
  *   3-slot limiter with visible cells, so backfill may only ever hold one.
@@ -221,7 +221,7 @@ export function startThumbPrefetch(): void {
     }
     if (next === undefined) return false;
     pathAttempts.set(next.path, 1);
-    await renderVideoThumb(videoThumbKey(next), next.path, next.modified);
+    await renderVideoThumb(videoThumbKey(next), next.path, next.revision);
     videosDone++;
     schedule(TICK_MS);
     return true;

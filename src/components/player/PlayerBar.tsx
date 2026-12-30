@@ -9,6 +9,7 @@ import WaveformCanvas from "./WaveformCanvas";
 
 export default function PlayerBar(): ReactElement {
   const currentPath = usePlayerStore((s) => s.currentPath);
+  const revision = usePlayerStore((s) => s.currentRevision);
   const selectedExt = useLibraryStore((s) => {
     const selectedPath = s.tabs.audio.selectedPath;
     if (selectedPath === null) return null;
@@ -22,7 +23,7 @@ export default function PlayerBar(): ReactElement {
 
       <div className="flex h-full min-w-0 flex-1 flex-col justify-center gap-1.5 py-3">
         <div className="min-h-0 flex-1">
-          <WaveformCanvas />
+          <WaveformCanvas key={revision} />
         </div>
         <div className="flex items-baseline justify-between gap-4">
           <span

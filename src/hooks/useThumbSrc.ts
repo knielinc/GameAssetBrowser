@@ -19,7 +19,7 @@ export interface ThumbSrc {
 /**
  * The instant-thumbnail path.
  *
- * On a warm cache the key is fully determined by (path, size, mtime), so we
+ * On a warm cache the key is fully determined by (path, revision), so we
  * point the <img> at the derived `thumb://` URL right away — WebView2 serves
  * the cached PNG from disk with zero IPC, no debounce, no batch event. The
  * separate request in useThumbRequests still runs to produce the content stats
@@ -31,8 +31,8 @@ export function useThumbSrc(file: LibFile, kind: ThumbKind = "t"): ThumbSrc {
   const stored = useLibraryStore.getState().thumbs.get(file.id);
 
   const derived = useMemo(
-    () => thumbKeyFor(file.path, file.size, file.modified, kind),
-    [file.path, file.size, file.modified, kind],
+    () => thumbKeyFor(file, kind),
+    [file.path, file.revision, kind],
   );
 
   const [attempt, setAttempt] = useState(0);
@@ -48,7 +48,7 @@ export function useThumbSrc(file: LibFile, kind: ThumbKind = "t"): ThumbSrc {
     reasked.current = 0;
     setBroken(false);
     setAttempt(0);
-  }, [file.path]);
+  }, [derived]);
 
   // A real decode landed after we optimistically 404'd: the file now exists at
   // the same key, so retry once (a stable src wouldn't re-fetch on its own).

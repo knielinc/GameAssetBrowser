@@ -89,12 +89,11 @@ export const LIGHT_MODES: { id: LightMode; label: string }[] = [
   { id: "unlit", label: "Unlit" },
 ];
 
-/** One channel's image source: the original path + ext drive the full-res
- *  preview URL; `key` is the 256px thumbnail, kept as a cheap fallback. */
+/** A preview loads the revised source directly, even for a material channel
+ *  that has no visible grid cell or thumbnail request. */
 export interface ChannelSrc {
-  /** File mtime — busts the webview's cache when the file changes on disk. */
-  modified: number;
-  key: string;
+  /** File revision — busts the webview's cache when the file changes on disk. */
+  revision: string;
   path: string;
   ext: string;
 }
@@ -430,7 +429,7 @@ export default function TexturePreview({
         src.ext,
         float ? toneOp : undefined,
         float ? toneEv : undefined,
-        src.modified,
+        src.revision,
       );
       const cacheKey = `${url}|${srgb ? "s" : "l"}`;
       used.add(cacheKey);

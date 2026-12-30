@@ -243,3 +243,7 @@ windows = { version = "0.61", features = [
 # Already in the tree via tauri, so no new crate.
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 url = "2"
+
+# Native restore notifications for the WebKitGTK window (already used by Tauri).
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"

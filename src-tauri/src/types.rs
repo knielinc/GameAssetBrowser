@@ -147,6 +147,8 @@ pub struct FileEntry {
     pub size: u64,
     /// Unix seconds.
     pub modified: i64,
+    /// URL-safe revision derived from size and high-resolution timestamps.
+    pub revision: String,
 }
 
 #[derive(Clone, Serialize)]

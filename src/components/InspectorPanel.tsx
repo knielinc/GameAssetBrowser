@@ -53,6 +53,7 @@ export default function InspectorPanel({
     case "model":
       return (
         <ModelInspector
+          revision={selectedFile?.revision}
           path={selectedFile?.path ?? null}
           size={selectedFile?.size ?? null}
           onClose={onClose}
@@ -65,6 +66,7 @@ export default function InspectorPanel({
       // the standard texture preview.
       return isSpriteArt(selectedFile?.ext) ? (
         <SpriteArtInspector
+          key={selectedFile?.revision}
           path={selectedFile?.path ?? null}
           ext={selectedFile?.ext ?? null}
           size={selectedFile?.size ?? null}
@@ -74,6 +76,7 @@ export default function InspectorPanel({
         />
       ) : docIsPsd(selectedFile?.ext ?? "") ? (
         <DocumentInspector
+          key={selectedFile?.revision}
           path={selectedFile?.path ?? null}
           ext={selectedFile?.ext ?? null}
           size={selectedFile?.size ?? null}
@@ -94,6 +97,7 @@ export default function InspectorPanel({
     case "document":
       return (
         <DocumentInspector
+          key={selectedFile?.revision}
           path={selectedFile?.path ?? null}
           ext={selectedFile?.ext ?? null}
           size={selectedFile?.size ?? null}
@@ -105,10 +109,11 @@ export default function InspectorPanel({
     case "video":
       return (
         <VideoInspector
+          key={selectedFile?.revision}
           path={selectedFile?.path ?? null}
           ext={selectedFile?.ext ?? null}
           size={selectedFile?.size ?? null}
-          modified={selectedFile?.modified ?? null}
+          revision={selectedFile?.revision ?? null}
           onClose={onClose}
           onExpand={onExpand}
           width={width}

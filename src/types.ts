@@ -67,6 +67,8 @@ export interface FileEntry {
   size: number;
   /** Unix seconds. */
   modified: number;
+  /** Opaque size + high-resolution timestamps, mirrored from Rust. */
+  revision: string;
 }
 
 export interface ScanBatch {

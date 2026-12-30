@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactElement } from "react";
+import { assetKey } from "../thumbKey";
 import { AudioLines, X } from "lucide-react";
 import { useLibraryStore, type LibFile } from "../stores/libraryStore";
 import { audioVisibleRef, loadAndSelect, usePlayerStore } from "../stores/playerStore";
@@ -44,11 +45,6 @@ export interface FullscreenPreviewProps {
  * Opened by Space / double-click on visual kinds and by the inspector's expand
  * button on every kind. Escape closes; so does Space, except on audio, where
  * Space stays play/pause (the overlay hosts the transport).
- *
- * Textures show the cached thumbnail rather than the source file: the source
- * may be a DDS/TGA/EXR the webview cannot decode at all, and a 4K PNG at
- * screen size is a pointless decode. 256px upscaled is honest for a "does this
- * look right" glance; a true full-res view would need its own decode path.
  */
 export default function FullscreenPreview({
   file,
@@ -71,10 +67,11 @@ export default function FullscreenPreview({
   // next/advance targets always come from audioVisibleRef, so it resolves; fall
   // back to the opened file before the engine has loaded anything.
   const currentPath = usePlayerStore((s) => s.currentPath);
-  const audioFile: LibFile =
+  const audioFile = useLibraryStore((s) =>
     isAudio && currentPath !== null && currentPath !== file.path
-      ? (audioVisibleRef.current.find((f) => f.path === currentPath) ?? file)
-      : file;
+      ? (s.allFiles.find((f) => f.path === currentPath) ?? file)
+      : file,
+  );
 
   // Audio has no source to render; its fullscreen is the big cover art /
   // waveform (the "a"-keyed thumbnail) plus the probe details. Same optimistic
@@ -87,14 +84,15 @@ export default function FullscreenPreview({
   // so auto-advance to the next track resets both states for free.
   const [sharpPath, setSharpPath] = useState<string | null>(null);
   const [sharpFailedPath, setSharpFailedPath] = useState<string | null>(null);
-  const sharpReady = sharpPath === audioFile.path;
+  const audioKey = assetKey(audioFile);
+  const sharpReady = sharpPath === audioKey;
   // A pin (supersede=false): decode this one file without dropping the grid's
   // in-flight window behind the overlay, so its cells aren't stranded.
   useEffect(() => {
     if (isAudio && !useLibraryStore.getState().thumbs.has(audioFile.id)) {
       void requestThumbs([[audioFile.id, audioFile.path]], false).catch(() => {});
     }
-  }, [isAudio, audioFile.id, audioFile.path]);
+  }, [isAudio, audioFile.id, audioFile.path, audioFile.revision]);
   // Load the track into the engine so the embedded transport (and waveform)
   // control THIS file. Respects the autoplay pref, like selecting an audio row.
   useEffect(() => {
@@ -102,7 +100,7 @@ export default function FullscreenPreview({
     if (usePlayerStore.getState().currentPath === file.path) return;
     const idx = audioVisibleRef.current.findIndex((f) => f.path === file.path);
     loadAndSelect(file, idx);
-  }, [isAudio, file]);
+  }, [isAudio, file.path]);
   const audioMetaLine = ((): string => {
     if (!isAudio) return "";
     const parts: string[] = [audioFile.ext.toUpperCase()];
@@ -121,12 +119,12 @@ export default function FullscreenPreview({
 
   const keys =
     item === null
-      ? file.kind === "texture" && thumb !== undefined
-        ? { baseColor: { key: thumb.key, path: file.path, ext: file.ext, modified: file.modified } }
+      ? file.kind === "texture"
+        ? { baseColor: file }
         : {}
       : item.kind === "material"
-        ? keysForMaterial(item.material, thumbs)
-        : keysForFile(item.file, item.channel, thumbs);
+        ? keysForMaterial(item.material)
+        : keysForFile(item.file, item.channel);
 
   // Fullscreen is the inspector blown up, not a separate viewer: it adopts the
   // drawer's CURRENT state wholesale (mesh, lighting, tiling, zoom, sprite),
@@ -227,7 +225,7 @@ export default function FullscreenPreview({
           {file.kind === "document" || (file.kind === "texture" && docIsPsd(file.ext)) ? (
             <div className="flex h-full w-full flex-col overflow-hidden rounded-xl bg-panel shadow-e1">
               <DocumentPreview
-                key={file.path}
+                key={assetKey(file)}
                 path={file.path}
                 ext={file.ext}
                 autoFocusPdf
@@ -236,16 +234,16 @@ export default function FullscreenPreview({
             </div>
           ) : file.kind === "texture" && isSpriteArt(file.ext) ? (
             <div className="flex h-full w-full flex-col overflow-hidden rounded-xl bg-panel shadow-e1">
-              <LayeredView key={file.path} path={file.path} ext={file.ext} />
+              <LayeredView key={assetKey(file)} path={file.path} ext={file.ext} />
             </div>
           ) : file.kind === "model" ? (
-            <ModelViewport path={file.path} />
+            <ModelViewport path={file.path} revision={file.revision} />
           ) : isVideo ? (
             <div className="h-full w-full overflow-hidden rounded-xl bg-stage shadow-e1">
               <VideoPreview
-                key={file.path}
+                key={assetKey(file)}
                 path={file.path}
-                modified={file.modified}
+                revision={file.revision}
                 autoPlay
                 loop={false}
                 hotkeys
@@ -273,13 +271,13 @@ export default function FullscreenPreview({
                       <AudioLines size={56} className="text-kind-audio opacity-30" />
                     </div>
                   ) : null}
-                  {sharpFailedPath !== audioFile.path && (
+                  {sharpFailedPath !== audioKey && (
                     <img
-                      src={previewUrl(audioFile.path, undefined, undefined, audioFile.modified)}
+                      src={previewUrl(audioFile.path, undefined, undefined, audioFile.revision)}
                       alt=""
                       draggable={false}
-                      onLoad={() => setSharpPath(audioFile.path)}
-                      onError={() => setSharpFailedPath(audioFile.path)}
+                      onLoad={() => setSharpPath(audioKey)}
+                      onError={() => setSharpFailedPath(audioKey)}
                       className={`absolute inset-0 h-full w-full object-contain ${sharpReady ? "" : "opacity-0"}`}
                     />
                   )}
@@ -300,7 +298,7 @@ export default function FullscreenPreview({
               <div className="flex w-full max-w-3xl shrink-0 items-center gap-5 px-4 pb-5">
                 <TransportControls />
                 <div className="h-12 min-w-0 flex-1">
-                  <WaveformCanvas />
+                  <WaveformCanvas key={audioKey} />
                 </div>
                 <TimeDisplay />
               </div>
@@ -310,7 +308,7 @@ export default function FullscreenPreview({
               <Sprite2DView
                 path={file.path}
                 ext={file.ext}
-                modified={file.modified}
+                revision={file.revision}
                 sprite={{
                   enabled: preview3d.spriteOn,
                   cols: preview3d.spriteCols,

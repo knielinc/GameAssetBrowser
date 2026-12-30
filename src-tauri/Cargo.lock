@@ -1429,6 +1429,7 @@ dependencies = [
  "crossbeam-channel",
  "exrthumb",
  "getrandom 0.4.3",
+ "gtk",
  "image",
  "jpeg-decoder",
  "lofty",

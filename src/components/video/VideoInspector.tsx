@@ -10,7 +10,7 @@ export interface VideoInspectorProps {
   path: string | null;
   ext: string | null;
   size: number | null;
-  modified: number | null;
+  revision: string | null;
   onClose: () => void;
   /** Open the fullscreen preview (expand button in the preview corner). */
   onExpand: () => void;
@@ -25,7 +25,7 @@ export default function VideoInspector({
   path,
   ext,
   size,
-  modified,
+  revision,
   onClose,
   onExpand,
   width,
@@ -64,7 +64,7 @@ export default function VideoInspector({
             style={{ height: Math.round((width * 9) / 16) + 32 }}
           >
             <ExpandButton onClick={onExpand} />
-            <VideoPreview key={path} path={path} modified={modified ?? 0} onMeta={onMeta} />
+            <VideoPreview key={path} path={path} revision={revision ?? ""} onMeta={onMeta} />
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto p-3">
             <div className="break-words text-[14px] font-semibold tracking-tight">{basename(path)}</div>

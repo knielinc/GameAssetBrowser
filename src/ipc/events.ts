@@ -19,6 +19,7 @@ import { useLibraryStore, type LibraryState } from "../stores/libraryStore";
 import {
   maybeAutoAdvance,
   positionRef,
+  refreshLoadedTrack,
   usePlayerStore,
   usePositionStore,
 } from "../stores/playerStore";
@@ -88,6 +89,7 @@ export function initIpcEvents(): void {
     const lib = adoptScanGen(event.payload.gen);
     if (lib === null) return;
     lib.finishScan(event.payload);
+    refreshLoadedTrack();
   });
 
   // Drop-only gen guard, same reasoning as meta:dimensions below: ids restart
@@ -127,10 +129,8 @@ export function initIpcEvents(): void {
     useLibraryStore.getState().mergeVideoMeta(event.payload.entries);
   });
 
-  // No generation on this payload: the thumb queue is frontend-driven and
-  // request_thumbs drains it on every range change, so at most one in-flight
-  // decode chunk can outlive a rescan — an accepted race that predates the
-  // dims feature (see the no-staleness-gate note in thumbs.rs).
+  // The store verifies each thumbnail key against the live file revision:
+  // one decode batch can span multiple scan generations.
   void listen<ThumbBatch>(EVT.THUMB_READY, (event) => {
     useLibraryStore.getState().mergeThumbs(event.payload.entries);
   });

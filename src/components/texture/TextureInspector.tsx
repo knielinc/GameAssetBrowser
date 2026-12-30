@@ -1,7 +1,7 @@
 import { type ReactElement } from "react";
 import clsx from "clsx";
 import { X } from "lucide-react";
-import { basename, useLibraryStore } from "../../stores/libraryStore";
+import { basename } from "../../stores/libraryStore";
 import type { LibFile } from "../../stores/libraryStore";
 import { humanSize } from "../FileRow";
 import { CHANNEL_LABEL, type Channel } from "../../material/table";
@@ -20,17 +20,12 @@ import ExpandButton from "../ExpandButton";
  * so an ORM/ARM texture is assigned to all three slots as the SAME object —
  * zero channel extraction, zero extra VRAM. ORM was designed for exactly this.
  */
-export function keysForMaterial(
-  material: Material,
-  thumbs: Map<number, { key: string; info: unknown }>,
-): ChannelKeys {
+export function keysForMaterial(material: Material): ChannelKeys {
   const keys: ChannelKeys = {};
   const put = (slot: keyof ChannelKeys, ch: Channel): void => {
     const m = material.channels.get(ch);
     if (m === undefined) return;
-    const t = thumbs.get(m.file.id);
-    if (t !== undefined)
-      keys[slot] = { key: t.key, path: m.file.path, ext: m.file.ext, modified: m.file.modified };
+    keys[slot] = m.file;
   };
   put("baseColor", "baseColor");
   put("normal", "normal");
@@ -44,17 +39,10 @@ export function keysForMaterial(
   for (const packed of ["packedORM", "packedARM", "packedRMA", "packedMRA"] as Channel[]) {
     const m = material.channels.get(packed);
     if (m === undefined) continue;
-    const t = thumbs.get(m.file.id);
-    if (t === undefined) continue;
     // The same texture into all three slots — three reads aoMap from .r,
     // roughnessMap from .g and metalnessMap from .b, so a packed map needs no
     // channel extraction and no extra VRAM. ORM was designed for exactly this.
-    const src: ChannelSrc = {
-      key: t.key,
-      path: m.file.path,
-      ext: m.file.ext,
-      modified: m.file.modified,
-    };
+    const src: ChannelSrc = m.file;
     keys.roughness ??= src;
     keys.ao ??= src;
     keys.metallic ??= src;
@@ -65,11 +53,8 @@ export function keysForMaterial(
 export function keysForFile(
   file: LibFile,
   channel: Channel | undefined,
-  thumbs: Map<number, { key: string; info: unknown }>,
 ): ChannelKeys {
-  const t = thumbs.get(file.id);
-  if (t === undefined) return {};
-  const src: ChannelSrc = { key: t.key, path: file.path, ext: file.ext, modified: file.modified };
+  const src: ChannelSrc = file;
   // A lone normal map previewed on a sphere should BE the normal map, not the
   // albedo — showing raw blue-purple on a sphere is useless.
   switch (channel) {
@@ -133,15 +118,12 @@ export default function TextureInspector({
   onExpand,
   width,
 }: TextureInspectorProps): ReactElement {
-  useLibraryStore((s) => s.thumbsVersion);
-  const thumbs = useLibraryStore.getState().thumbs;
-
   const keys =
     item === null
       ? {}
       : item.kind === "material"
-        ? keysForMaterial(item.material, thumbs)
-        : keysForFile(item.file, item.channel, thumbs);
+        ? keysForMaterial(item.material)
+        : keysForFile(item.file, item.channel);
 
   const title =
     item === null ? "" : item.kind === "material" ? item.material.display : item.file.name;
@@ -172,7 +154,7 @@ export default function TextureInspector({
             <Sprite2DView
               path={file2d.path}
               ext={file2d.ext}
-              modified={file2d.modified}
+              revision={file2d.revision}
               sprite={{
                 enabled: preview.spriteOn,
                 cols: preview.spriteCols,

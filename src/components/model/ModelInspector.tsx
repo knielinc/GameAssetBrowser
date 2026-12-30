@@ -11,6 +11,7 @@ import ExpandButton from "../ExpandButton";
 
 export interface ModelInspectorProps {
   path: string | null;
+  revision?: string;
   size: number | null;
   onClose: () => void;
   /** Open the fullscreen preview (expand button in the viewport corner). */
@@ -26,6 +27,7 @@ const fmt = (n: number): string => n.toLocaleString();
  *  so browsing keeps the space. Drag it wider for a big 3D view. */
 export default function ModelInspector({
   path,
+  revision,
   size,
   onClose,
   onExpand,
@@ -48,7 +50,7 @@ export default function ModelInspector({
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
         <div className="relative aspect-square w-full shrink-0">
           {path !== null && <ExpandButton onClick={onExpand} />}
-          <ModelViewport path={path} onStats={onStats} onRescue={onRescue} />
+          <ModelViewport path={path} revision={revision} onStats={onStats} onRescue={onRescue} />
         </div>
 
         {/* Lighting rig for the viewport — a global render choice, so it

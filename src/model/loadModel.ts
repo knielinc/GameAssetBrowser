@@ -24,12 +24,12 @@ function schemePath(path: string): string {
   return encodeURI(path.replace(/\\/g, "/").replace(/^\//, ""));
 }
 
-/** `stamp` (the file's mtime) rides as `?v=` purely to bust the webview's
+/** `stamp` (the file's revision) rides as `?v=` purely to bust the webview's
  *  HTTP/image caches when the file changes on disk — the Rust handler ignores
  *  the query and reads the path. Without it, editing a PNG externally keeps
- *  showing the old pixels until the app restarts. Model loads omit it: three.js
- *  derives sibling URLs from the base and a query there is just noise. */
-export function modelUrl(path: string, stamp?: number): string {
+ *  showing the old pixels until the app restarts. Sibling URLs are resolved from the
+ *  parent directory, so the query stays on the primary asset only. */
+export function modelUrl(path: string, stamp?: string): string {
   const base = `${schemeBase("model")}/${schemePath(path)}`;
   return stamp !== undefined ? `${base}?v=${stamp}` : base;
 }
@@ -43,7 +43,7 @@ export function modelUrl(path: string, stamp?: number): string {
  *  the query is part of the Rust preview cache key, so changing them re-fetches
  *  a freshly tone-mapped PNG. Omitted (or ev 0) => the default (ACES, 0 EV),
  *  and the query is left off so LDR previews keep a stable, cacheable URL. */
-export function previewUrl(path: string, tm?: string, ev?: number, stamp?: number): string {
+export function previewUrl(path: string, tm?: string, ev?: number, stamp?: string): string {
   const base = `${schemeBase("preview")}/${schemePath(path)}`;
   const q: string[] = [];
   if (tm !== undefined && tm !== "aces") q.push(`tm=${tm}`);
@@ -85,7 +85,7 @@ export function sourceUrl(
   ext: string,
   tm?: string,
   ev?: number,
-  stamp?: number,
+  stamp?: string,
 ): string {
   return BROWSER_DECODABLE.has(ext.toLowerCase())
     ? modelUrl(path, stamp)
@@ -104,8 +104,8 @@ export interface LoadedModel {
  * Load by extension, importing each loader lazily so a user who only opens
  * GLBs never parses FBXLoader. Vite emits one chunk per dynamic import.
  */
-export async function loadModel(path: string): Promise<LoadedModel> {
-  const url = modelUrl(path);
+export async function loadModel(path: string, revision: string): Promise<LoadedModel> {
+  const url = modelUrl(path, revision);
   const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
 
   switch (ext) {

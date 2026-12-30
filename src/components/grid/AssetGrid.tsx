@@ -175,7 +175,8 @@ export default function AssetGrid<T>({
   );
 
   // Report the rendered window so the owner can request just these thumbs.
-  // Derived from the virtual rows, so it already includes overscan.
+  // Include the items themselves: an external edit can change every thumbnail
+  // without changing the visible range or the number of files.
   const lastRow = virtualItems[virtualItems.length - 1]?.index ?? -1;
   useEffect(() => {
     if (onVisibleRange === undefined || lastRow < 0) return;
@@ -187,7 +188,7 @@ export default function AssetGrid<T>({
     // this fires with the correct, small window.
     if (width === 0) return;
     onVisibleRange(firstRow * columns, Math.min(items.length, (lastRow + 1) * columns));
-  }, [onVisibleRange, firstRow, lastRow, columns, items.length, width]);
+  }, [onVisibleRange, firstRow, lastRow, columns, items, width]);
 
   return (
     <div className="relative min-h-0 flex-1">

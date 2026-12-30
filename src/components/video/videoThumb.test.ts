@@ -1,13 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { videoThumbCache, videoThumbKey, type VideoThumb } from "./videoThumb";
+import { hasFrame, videoThumbCache, videoThumbKey, type VideoThumb } from "./videoThumb";
 
 const t = (n: number): VideoThumb => ({ url: `data:${n}`, seconds: n, width: 1, height: 1 });
 
 describe("videoThumbCache", () => {
+  it("falls back on a transparent readback but accepts a black frame", () => {
+    const pixels = new Uint8ClampedArray(8);
+    expect(hasFrame(pixels)).toBe(false);
+    pixels[7] = 255;
+    expect(hasFrame(pixels)).toBe(true);
+  });
+
   it("keys on path, size and mtime so a re-encoded clip misses", () => {
-    const f = { path: "C:\\a.mp4", size: 10, modified: 5 };
-    expect(videoThumbKey(f)).not.toBe(videoThumbKey({ ...f, modified: 6 }));
-    expect(videoThumbKey(f)).not.toBe(videoThumbKey({ ...f, size: 11 }));
+    const f = { path: "C:\\a.mp4", revision: "10-5" };
+    expect(videoThumbKey(f)).not.toBe(videoThumbKey({ ...f, revision: "10-6" }));
+    expect(videoThumbKey(f)).not.toBe(videoThumbKey({ ...f, revision: "11-5" }));
   });
 
   it("is bounded, evicting the least recently used entry first", () => {

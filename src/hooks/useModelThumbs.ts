@@ -46,12 +46,14 @@ export function useModelThumbs(files: readonly LibFile[], enabled: boolean): (st
     const [start, end] = range.current;
     // Only model files render as 3D thumbnails; on the mixed "all" grid this
     // hook sees every kind in the range, so filter to models before the queue.
-    const window = filesRef.current.slice(start, end).filter((f) => f.kind === "model");
+    const source = filesRef.current;
+    const window = source.slice(start, end).filter((f) => f.kind === "model");
     if (window.length === 0) return;
     void import("../model/thumbQueue").then(async (m) => {
       // Disk cache first — a hit costs one fs::metadata, a miss costs a full
       // FBX parse. Always ask before rendering.
       const hits = await m.lookupModelThumbs(window);
+      if (source !== filesRef.current) return; // a newer range owns the queue
       if (hits.length > 0) useLibraryStore.getState().setModelThumbs(hits);
       const have = useLibraryStore.getState().thumbs;
       m.requestModelThumbs(window.filter((f) => !have.has(f.id)));

@@ -39,6 +39,7 @@ interface AtlasChoice {
 interface RenderMsg {
   id: number;
   path: string;
+  revision: string;
   /** Resolved on the main thread from the atlas store, if the user picked one. */
   atlas: AtlasChoice | null;
 }
@@ -222,7 +223,7 @@ async function renderOne(msg: RenderMsg): Promise<{ w: number; h: number; buf: A
   if (ctx === null) throw new Error("no-webgl");
   const { r, s, c, rt } = ctx;
 
-  const { root } = await loadModel(msg.path);
+  const { root } = await loadModel(msg.path, msg.revision);
   await normalizeFlip(root);
   if (msg.atlas !== null) {
     try {

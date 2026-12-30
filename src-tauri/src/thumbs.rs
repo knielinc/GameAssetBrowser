@@ -23,10 +23,8 @@
 //! inside it would block on a 4K PNG with no cancellation and no batching â€”
 //! exactly what this design exists to avoid.
 
-use std::fs;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::UNIX_EPOCH;
 
 use image::imageops::FilterType;
 use image::{DynamicImage, GenericImageView};
@@ -34,6 +32,7 @@ use lru::LruCache;
 use parking_lot::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::revision::for_path as file_revision;
 use crate::thumbcache::{Pixels, ThumbCache};
 use crate::types::{events, ThumbBatch, ThumbInfo};
 
@@ -55,7 +54,8 @@ const PREVIEW_WAVEFORM_EDGE: u32 = 2048;
 /// gamma 2.2 -> accurate sRGB (see tonemap.rs).
 /// v3: JPEGs decode from their embedded EXIF thumbnail or a scaled IDCT rather
 /// than at full resolution (see jpeg.rs) — same picture, different pixels.
-const CACHE_VERSION: u32 = 3;
+/// v4: include the full file revision, including subsecond changes.
+const CACHE_VERSION: u32 = 4;
 /// Decode threads. Higher than metadata.rs's 2 because this is CPU-bound
 /// decode rather than disk probes. Scales with the machine so a screenful of
 /// audio waveforms (each a full symphonia decode) actually renders in parallel
@@ -82,7 +82,7 @@ pub struct ThumbState {
     running: Mutex<bool>,
 }
 
-/// Cache of full-resolution preview PNGs, keyed by `path|size|mtime`. Small â€”
+/// Cache of full-resolution preview PNGs, keyed by `path|revision`. Small â€”
 /// the preview shows one asset (a handful of channels) at a time, and each
 /// entry is a multi-MB decoded PNG, so a big LRU would just hoard RAM.
 pub struct PreviewState {
@@ -129,10 +129,10 @@ pub fn preview_png(
         return None;
     }
 
-    let (size, mtime) = file_stamp(&path);
+    let revision = file_revision(&path);
     // Operator + exposure are in the key: the same HDRI at ACES/+1EV and
     // AgX/0EV are different pixels and must cache separately.
-    let ckey = format!("{}|{size}|{mtime}|{}|{exposure_ev}", path.display(), tm.id());
+    let ckey = format!("{}|{revision}|{}|{exposure_ev}", path.display(), tm.id());
     let state = app.state::<PreviewState>();
     if let Some(bytes) = state.cache.lock().get(&ckey) {
         return Some(bytes.as_ref().clone());
@@ -201,7 +201,7 @@ impl Default for ThumbState {
     }
 }
 
-/// FNV-1a over `version:edge:size:mtime:path`, as a u64.
+/// FNV-1a over `version:edge:revision:path`, as a u64.
 ///
 /// size+mtime means a texture overwritten by a DCC re-decodes, same reasoning
 /// as waveform.rs's key. FNV inline rather than a hashing crate: collisions
@@ -215,8 +215,8 @@ impl Default for ThumbState {
 /// MIRRORED in `src/thumbKey.ts` (the "t" case) so the frontend can compute a
 /// warm-cache thumb URL with no IPC. If CACHE_VERSION, THUMB_EDGE, the format
 /// string, or the hash changes here, change it there too.
-fn hash_key(kind: &str, path: &str, size: u64, mtime: i64) -> u64 {
-    let raw = format!("{kind}:{CACHE_VERSION}:{THUMB_EDGE}:{size}:{mtime}:{path}");
+fn hash_key(kind: &str, path: &str, revision: &str) -> u64 {
+    let raw = format!("{kind}:{CACHE_VERSION}:{THUMB_EDGE}:{revision}:{path}");
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in raw.as_bytes() {
         h ^= *b as u64;
@@ -228,21 +228,6 @@ fn hash_key(kind: &str, path: &str, size: u64, mtime: i64) -> u64 {
 /// The 16-hex-char form used in `thumb://<key>` URLs and by thumbKey.ts.
 fn hex_key(h: u64) -> String {
     format!("{h:016x}")
-}
-
-fn file_stamp(path: &Path) -> (u64, i64) {
-    match fs::metadata(path) {
-        Ok(md) => {
-            let mtime = md
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map(|d| d.as_secs() as i64)
-                .unwrap_or(0);
-            (md.len(), mtime)
-        }
-        Err(_) => (0, 0),
-    }
 }
 
 /// Cheap per-image statistics, computed on the already-downscaled thumbnail so
@@ -528,8 +513,8 @@ fn build(path: &str, cache: &ThumbCache) -> Result<(String, ThumbInfo), String> 
     if is_audio_path(p) {
         return build_audio(path, p, cache);
     }
-    let (size, mtime) = file_stamp(p);
-    let h = hash_key("t", path, size, mtime);
+    let revision = file_revision(p);
+    let h = hash_key("t", path, &revision);
     let key = hex_key(h);
 
     // Cache hit: the stats were computed once at decode time and stored with the
@@ -592,8 +577,8 @@ fn is_audio_path(p: &Path) -> bool {
 /// served over the same `thumb://`/`tex://` path as textures, but can never
 /// collide with a texture key for the same path.
 fn build_audio(path: &str, p: &Path, cache: &ThumbCache) -> Result<(String, ThumbInfo), String> {
-    let (size, mtime) = file_stamp(p);
-    let h = hash_key("a", path, size, mtime);
+    let revision = file_revision(p);
+    let h = hash_key("a", path, &revision);
     let key = hex_key(h);
 
     // Warm blob hit: return the stored stats — never re-decode cover art or
@@ -821,14 +806,8 @@ fn drain(app: AppHandle) {
                             q.remove(0)
                         };
 
-                        // NOTE: deliberately no staleness gate on the RESULT,
-                        // unlike waveform.rs. A waveform is single-slot state,
-                        // so a stale one would clobber the current track's
-                        // peaks; thumbnails are keyed by file id, so a late
-                        // result is simply a correct result that arrived late.
-                        // Dropping it would strand the cell forever â€” the
-                        // frontend never re-asks for an id it already asked for.
-                        //
+                        // The frontend checks the returned key against its
+                        // live file revision before accepting a recycled id.
                         // No path-keyed memo in front of this: build() already
                         // short-circuits on a warm pixel cache, and its key is a
                         // hash of the file's CURRENT size+mtime — a memo keyed
@@ -906,8 +885,8 @@ pub fn model_thumb_lookup(app: AppHandle, items: Vec<(u32, String)>) -> Vec<(u32
     items
         .into_iter()
         .filter_map(|(id, path)| {
-            let (size, mtime) = file_stamp(Path::new(&path));
-            let h = hash_key("m", &path, size, mtime);
+            let revision = file_revision(Path::new(&path));
+            let h = hash_key("m", &path, &revision);
             // RAM only â€” a model thumbnail is a rendered artifact we keep for the
             // session and never write to the user's disk. A miss (cold cache, or
             // one evicted under memory pressure) means the caller re-renders it.
@@ -952,9 +931,14 @@ pub fn model_thumb_store(app: AppHandle, request: tauri::ipc::Request<'_>) -> Re
     if rgba.len() != (width as usize) * (height as usize) * 4 {
         return Err("rgba length does not match dimensions".into());
     }
-    let (size, mtime) = file_stamp(Path::new(path));
-    let h = hash_key("m", path, size, mtime);
+    let revision = file_revision(Path::new(path));
+    let h = hash_key("m", path, &revision);
     let key = hex_key(h);
+    // An older worker can finish after an external save. Never put the
+    // old rendering under the new revision's key.
+    if request.headers().get("x-thumb-key").and_then(|v| v.to_str().ok()) != Some(&key) {
+        return Err("model changed while rendering".into());
+    }
     // RAM only â€” copy the raw pixels straight into the in-memory cache and write
     // NOTHING to disk. A model thumbnail is rendered, not decoded; its "source"
     // size is just the render size (the status bar shows resolution for textures
@@ -991,4 +975,21 @@ pub fn tex_bytes(app: &AppHandle, key: &str) -> Option<Vec<u8>> {
     out.extend_from_slice(&px.height.to_le_bytes());
     out.extend_from_slice(&px.rgba);
     Some(out)
+}
+
+#[cfg(test)]
+mod revision_tests {
+    use super::*;
+
+    #[test]
+    fn keys_match_the_webview_including_utf8_and_nanoseconds() {
+        for (kind, expected) in [
+            ("t", "c0152c5c97de84da"),
+            ("a", "1ef1d8af9f9284a5"),
+            ("m", "c63af5805b860cf9"),
+        ] {
+            let hash = hash_key(kind, "/art/é.png", "12-1700000000123456789-42");
+            assert_eq!(hex_key(hash), expected);
+        }
+    }
 }

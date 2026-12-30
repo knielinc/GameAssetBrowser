@@ -57,13 +57,13 @@ function DupeVideoThumb({ file }: { file: LibFile }): ReactElement {
   const [url, setUrl] = useState<string | null>(() => videoThumbCache.get(key)?.url ?? null);
   useEffect(() => {
     let cancelled = false;
-    void renderVideoThumb(key, file.path, file.modified).then((t) => {
+    void renderVideoThumb(key, file.path, file.revision).then((t) => {
       if (!cancelled) setUrl(t.url);
     });
     return () => {
       cancelled = true;
     };
-  }, [key, file.path, file.modified]);
+  }, [key, file.path, file.revision]);
   return (
     <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-md bg-bg">
       {url !== null ? (

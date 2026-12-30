@@ -835,23 +835,17 @@ fn kra_cels(p: &Path) -> Vec<Cel> {
         .collect()
 }
 
-/// Cache of PSD merged previews, keyed by (path, mtime, requested size). Small
+/// Cache of PSD merged previews, keyed by (path, revision, requested size). Small
 /// by design — it exists so reopening a document, or asking for a size already
 /// served, is transfer-only.
-type MergedKey = (String, u64, u32);
+type MergedKey = (String, String, u32);
 static PSD_MERGED_CACHE: std::sync::Mutex<Vec<(MergedKey, std::sync::Arc<Vec<u8>>)>> =
     std::sync::Mutex::new(Vec::new());
 
 /// The PSD composite as a single-record LYR1 cel pack (layer -1), decoded at
 /// `max_edge` by [`psdcomp`] — which reads only the rows that size samples.
 fn psd_merged_pack(p: &Path, max_edge: u32) -> Option<Vec<u8>> {
-    let mtime = std::fs::metadata(p)
-        .ok()
-        .and_then(|m| m.modified().ok())
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let key: MergedKey = (p.to_string_lossy().to_string(), mtime, max_edge);
+    let key: MergedKey = (p.to_string_lossy().into_owned(), crate::revision::for_path(p), max_edge);
     if let Some(hit) = PSD_MERGED_CACHE.lock().ok()?.iter().find(|(k, _)| *k == key) {
         return Some(hit.1.as_ref().clone());
     }

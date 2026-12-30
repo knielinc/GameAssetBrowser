@@ -1,3 +1,4 @@
+import { thumbKeyFor } from "../thumbKey";
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { invoke } from "@tauri-apps/api/core";
@@ -11,6 +12,7 @@ export interface LibFileLike {
   id: number;
   path: string;
   name: string;
+  revision: string;
 }
 
 const EDGE = 256;
@@ -80,8 +82,10 @@ interface Job {
 let generation = 0;
 const queue: Job[] = [];
 let draining = false;
-/** Paths already rendered or in flight this session — never render twice. */
-const done = new Set<string>();
+// Only coalesce active renders. A permanent set of paths prevents re-rendering
+// after an external save or RAM eviction. Ids can move while a job is running.
+const inFlight = new Set<string>();
+const jobKey = (f: LibFileLike): string => `${f.id}:${thumbKeyFor(f, "m")}`;
 
 type Listener = (id: number, key: string) => void;
 const listeners = new Set<Listener>();
@@ -205,7 +209,7 @@ function renderInSlot(slot: Slot, file: LibFileLike): Promise<WorkerResult | nul
       }
     }, 12000);
     pending.set(id, { resolve, timer });
-    slot.worker.postMessage({ id, path: file.path, atlas: resolveAtlas(file.path) });
+    slot.worker.postMessage({ id, path: file.path, revision: file.revision, atlas: resolveAtlas(file.path) });
   });
 }
 
@@ -219,7 +223,7 @@ export function requestModelThumbs(files: readonly LibFileLike[]): void {
   generation++;
   queue.length = 0;
   for (const f of files) {
-    if (done.has(f.path)) continue;
+    if (inFlight.has(jobKey(f))) continue;
     queue.push({ file: f, gen: generation });
   }
   emitProgress();
@@ -232,11 +236,11 @@ export function requestModelThumbs(files: readonly LibFileLike[]): void {
  * still wipes the queue (including these), which is correct: the prefetcher
  * re-derives what's still unrendered and re-appends later, so a discarded
  * backfill job costs nothing, and a visible cell never waits behind one.
- * Current-generation jobs, so they actually run; `done` still dedupes.
+ * Current-generation jobs, so they actually run; `inFlight` still dedupes.
  */
 export function backfillModelThumbs(files: readonly LibFileLike[]): void {
   for (const f of files) {
-    if (done.has(f.path)) continue;
+    if (inFlight.has(jobKey(f))) continue;
     queue.push({ file: f, gen: generation });
   }
   emitProgress();
@@ -246,8 +250,6 @@ export function backfillModelThumbs(files: readonly LibFileLike[]): void {
 export function resetModelThumbs(): void {
   generation++;
   queue.length = 0;
-  done.clear();
-  activeCount = 0;
   emitProgress();
 }
 
@@ -285,8 +287,9 @@ async function pump(slot: Slot | null): Promise<void> {
     const job = queue.shift();
     if (job === undefined) return;
     if (job.gen !== generation) continue; // stale before it started
-    if (done.has(job.file.path)) continue;
-    done.add(job.file.path);
+    const id = jobKey(job.file);
+    if (inFlight.has(id)) continue;
+    inFlight.add(id);
     activeCount++;
     emitProgress();
 
@@ -296,7 +299,7 @@ async function pump(slot: Slot | null): Promise<void> {
       const r = slot !== null && !slot.dead ? await renderInSlot(slot, job.file) : null;
       const key =
         r !== null
-          ? await storePixels(job.file.path, r.w, r.h, new Uint8Array(r.buf))
+          ? await storePixels(job.file, r.w, r.h, new Uint8Array(r.buf))
           : await renderMainExclusive(job.file);
       if (key !== null) for (const fn of listeners) fn(job.file.id, key);
     } catch (err) {
@@ -304,6 +307,7 @@ async function pump(slot: Slot | null): Promise<void> {
       // FBX 6100; not worth a user-facing error per cell.
       console.debug("[model-thumb]", job.file.name, err);
     } finally {
+      inFlight.delete(id);
       activeCount--;
       emitProgress();
     }
@@ -338,8 +342,8 @@ function macrotaskYield(): Promise<void> {
  * `[u32 width][u32 height][u32 pathLen][path utf8][rgba]` (little-endian), which
  * `model_thumb_store` unpacks on the Rust side.
  */
-function storePixels(path: string, width: number, height: number, rgba: Uint8Array): Promise<string> {
-  const pathBytes = new TextEncoder().encode(path);
+function storePixels(file: LibFileLike, width: number, height: number, rgba: Uint8Array): Promise<string> {
+  const pathBytes = new TextEncoder().encode(file.path);
   const out = new Uint8Array(12 + pathBytes.length + rgba.length);
   const view = new DataView(out.buffer);
   view.setUint32(0, width, true);
@@ -347,7 +351,9 @@ function storePixels(path: string, width: number, height: number, rgba: Uint8Arr
   view.setUint32(8, pathBytes.length, true);
   out.set(pathBytes, 12);
   out.set(rgba, 12 + pathBytes.length);
-  return invoke<string>("model_thumb_store", out);
+  return invoke<string>("model_thumb_store", out, {
+    headers: { "x-thumb-key": thumbKeyFor(file, "m") },
+  });
 }
 
 // The main-thread renderer is a SINGLE shared scene/context, so its jobs must
@@ -371,7 +377,7 @@ async function renderMain(file: LibFileLike): Promise<string | null> {
   if (ctx === null) return null;
   const { r, s, c } = ctx;
 
-  const { root } = await loadModel(file.path);
+  const { root } = await loadModel(file.path, file.revision);
   // Same rescue as the inspector — otherwise the grid shows black FBX and
   // white OBJ while the detail view shows them textured, which reads as a bug.
   try {
@@ -412,7 +418,7 @@ async function renderMain(file: LibFileLike): Promise<string | null> {
     if (ctx === null) return null;
     ctx.drawImage(r.domElement, 0, 0);
     const rgba = ctx.getImageData(0, 0, w, h).data;
-    return await storePixels(file.path, w, h, new Uint8Array(rgba.buffer));
+    return await storePixels(file, w, h, new Uint8Array(rgba.buffer));
   } finally {
     // Dispose on EVERY model, not just unmount — 500 undisposed Synty scenes
     // is how you reach multi-GB.
@@ -428,9 +434,5 @@ export async function lookupModelThumbs(
 ): Promise<[number, string][]> {
   if (files.length === 0) return [];
   const items = files.map((f) => [f.id, f.path] as [number, string]);
-  const hits = await invoke<[number, string][]>("model_thumb_lookup", { items });
-  const byId = new Map(hits);
-  // A disk hit counts as done — never re-render what we already have.
-  for (const f of files) if (byId.has(f.id)) done.add(f.path);
-  return hits;
+  return invoke<[number, string][]>("model_thumb_lookup", { items });
 }

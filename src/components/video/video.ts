@@ -8,11 +8,11 @@ function schemePath(path: string): string {
 
 /** URL for a video file over the `video://` scheme (Range-capable, so the
  *  <video> element can seek without downloading the whole file). The `?v=`
- *  stamp is the file's mtime: the response is served immutable-cacheable by
+ *  stamp is the file's revision: the response is served immutable-cacheable by
  *  the webview's media cache, and a re-encoded file must get a new URL. */
-export function videoUrl(path: string, modified?: number): string {
+export function videoUrl(path: string, revision?: string): string {
   const base = `${schemeBase("video")}/${schemePath(path)}`;
-  return modified === undefined ? base : `${base}?v=${modified}`;
+  return revision === undefined ? base : `${base}?v=${revision}`;
 }
 
 /** mm:ss / h:mm:ss, matching the player's TimeDisplay but dependency-free so

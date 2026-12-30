@@ -2,7 +2,7 @@ import { videoUrl } from "./video";
 
 /**
  * Poster frames for the video grid, grabbed in the webview from a detached
- * `<video>` element and cached by path+size+mtime — the docThumb discipline.
+ * `<video>` element and cached by path+revision — the docThumb discipline.
  * Nothing is decoded in Rust: the webview's media stack already has every codec
  * the preview will play, so the frame it can show is by definition the frame
  * the thumbnail should show.
@@ -62,9 +62,7 @@ export const videoThumbCache = {
 };
 const cache = videoThumbCache;
 
-export function videoThumbKey(f: { path: string; size: number; modified: number }): string {
-  return `${f.path}|${f.size}|${f.modified}`;
-}
+export { assetKey as videoThumbKey } from "../../thumbKey";
 
 const MAX = 3;
 let active = 0;
@@ -89,7 +87,17 @@ const TIMEOUT_MS = 12_000;
 const SEEK_FRACTION = 0.1;
 const SEEK_MAX_SECONDS = 3;
 
-function grab(path: string, modified: number): Promise<VideoThumb> {
+// WebKit can accept drawImage from a detached video but leave the canvas
+// completely transparent. Send that case through the existing poster fallback.
+// A real black frame has nonzero alpha and is a valid poster.
+export function hasFrame(pixels: Uint8ClampedArray): boolean {
+  for (let i = 3; i < pixels.length; i += 4) {
+    if (pixels[i] !== 0) return true;
+  }
+  return false;
+}
+
+function grab(path: string, revision: string): Promise<VideoThumb> {
   return new Promise<VideoThumb>((resolve) => {
     const video = document.createElement("video");
     video.muted = true;
@@ -142,7 +150,8 @@ function grab(path: string, modified: number): Promise<VideoThumb> {
           return;
         }
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-        finish(canvas.toDataURL("image/webp", 0.82));
+        const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        finish(hasFrame(pixels) ? canvas.toDataURL("image/webp", 0.82) : null);
       } catch (e) {
         console.warn("[video] poster grab failed", path, e);
         finish(null);
@@ -159,7 +168,7 @@ function grab(path: string, modified: number): Promise<VideoThumb> {
       }, 50);
     });
     video.addEventListener("error", () => finish(null));
-    video.src = videoUrl(path, modified);
+    video.src = videoUrl(path, revision);
   });
 }
 
@@ -167,19 +176,19 @@ function grab(path: string, modified: number): Promise<VideoThumb> {
 export async function renderVideoThumb(
   key: string,
   path: string,
-  modified: number,
+  revision: string,
 ): Promise<VideoThumb> {
   const hit = cache.get(key);
   if (hit !== undefined) return hit;
   return withSlot(async () => {
     const again = cache.get(key);
     if (again !== undefined) return again;
-    let t = await grab(path, modified);
+    let t = await grab(path, revision);
     // The webview could not produce a frame (HEVC, ProRes, most AVI codecs).
     // If the user has ffmpeg installed, borrow it for the poster — playback
     // stays unsupported, but the grid stops being a wall of icons.
     if (t.url === null && ffmpegUsable) {
-      const url = await ffmpegPoster(path);
+      const url = await ffmpegPoster(path, t.seconds > 0 ? Math.min(1, t.seconds * SEEK_FRACTION) : 0);
       if (url !== null) t = { ...t, url };
     }
     cache.set(key, t);
@@ -191,10 +200,10 @@ export async function renderVideoThumb(
  *  folder of undecodable clips costs one failed spawn, not one per cell. */
 let ffmpegUsable = true;
 
-async function ffmpegPoster(path: string): Promise<string | null> {
+async function ffmpegPoster(path: string, seconds: number): Promise<string | null> {
   try {
     const { videoPosterFfmpeg } = await import("../../ipc/commands");
-    const png = await videoPosterFfmpeg(path, 1);
+    const png = await videoPosterFfmpeg(path, seconds);
     const blob = new Blob([png], { type: "image/png" });
     return await new Promise<string | null>((resolve) => {
       const r = new FileReader();

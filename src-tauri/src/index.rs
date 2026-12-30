@@ -1,13 +1,13 @@
 //! Persistent library index — the "instant startup" path.
 //!
 //! After every completed disk walk the scanner serializes the file list
-//! (path, size, mtime) plus the roots it walked to ONE json file in the app
+//! (path, size, mtime, revision) plus the roots it walked to ONE json file in the app
 //! data dir. The next `start_scan` over the same roots streams that list to
 //! the frontend immediately — the UI is populated in milliseconds — while the
 //! real walk re-runs in the background and only re-streams (under a new
 //! generation) if the disk actually changed.
 //!
-//! Deliberately dumb format: serde_json of `(path, size, mtime)` tuples with a
+//! Deliberately dumb format: serde_json of `(path, size, mtime, revision)` tuples with a
 //! version stamp. Any parse failure, version mismatch, or roots mismatch just
 //! means "no index" — the scan falls back to a cold walk and rewrites it.
 //! Never migrated, never repaired.
@@ -24,12 +24,12 @@ use crate::types::FileEntry;
 
 /// Bump when the on-disk shape changes. A mismatch is not an error — the old
 /// file is simply ignored and overwritten after the next completed walk.
-const FORMAT_VERSION: u32 = 1;
+const FORMAT_VERSION: u32 = 2;
 const FILE_NAME: &str = "library-index.json";
 
-/// `(path, size bytes, mtime unix secs)` — everything a `FileEntry` carries
+/// `(path, size bytes, mtime unix secs, revision)` — everything a `FileEntry` carries
 /// that can't be re-derived from the path itself (id/name/ext/kind can).
-type IndexedFile = (String, u64, i64);
+pub type IndexedFile = (String, u64, i64, String);
 
 #[derive(Serialize, Deserialize)]
 struct IndexFile {
@@ -51,7 +51,7 @@ fn index_path(app: &AppHandle) -> Option<PathBuf> {
 }
 
 /// Load the persisted index iff it is valid and was built from exactly the
-/// requested roots. Returns the stored `(path, size, mtime)` list.
+/// requested roots. Returns the stored `(path, size, mtime, revision)` list.
 pub fn load_matching(app: &AppHandle, roots: &[String]) -> Option<Vec<IndexedFile>> {
     let path = index_path(app)?;
     let bytes = std::fs::read(&path).ok()?;
@@ -81,7 +81,7 @@ pub fn save(app: &AppHandle, roots: &[String], files: &[FileEntry]) {
         roots: roots.to_vec(),
         files: files
             .iter()
-            .map(|f| (f.path.clone(), f.size, f.modified))
+            .map(|f| (f.path.clone(), f.size, f.modified, f.revision.clone()))
             .collect(),
     };
     let json = match serde_json::to_vec(&doc) {
@@ -103,7 +103,7 @@ pub fn save(app: &AppHandle, roots: &[String], files: &[FileEntry]) {
 }
 
 /// Change detector for the verify pass: count + order-independent hash over
-/// `(path, size, mtime)`. Compared between the index-SERVED entry list and the
+/// `(path, size, mtime, revision)`. Compared between the index-SERVED entry list and the
 /// fresh walk — not the raw stored tuples — so a classification change (e.g. a
 /// new doc-image marker dropping a file) also reads as "different" and
 /// triggers the corrective re-stream.
@@ -114,7 +114,7 @@ pub fn fingerprint(files: &[FileEntry]) -> (usize, u64) {
     for f in refs {
         f.path.hash(&mut h);
         f.size.hash(&mut h);
-        f.modified.hash(&mut h);
+        f.revision.hash(&mut h);
     }
     (files.len(), h.finish())
 }
